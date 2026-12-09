@@ -230,9 +230,11 @@ class SentenceTransformersEmbedder(BaseEmbedder):
         spec: EmbeddingModelSpec,
         *,
         device: str | None = None,
+        config_kwargs: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(spec)
         self.device = device
+        self.config_kwargs = config_kwargs
         self._model: Any | None = None
 
     def _load_model(self) -> Any:
@@ -262,6 +264,8 @@ class SentenceTransformersEmbedder(BaseEmbedder):
         kwargs: dict[str, Any] = {"device": resolved_device}
         if model_kwargs:
             kwargs["model_kwargs"] = model_kwargs
+        if self.config_kwargs is not None:
+            kwargs["config_kwargs"] = self.config_kwargs
 
         self._model = SentenceTransformer(self.spec.model_id, **kwargs)
         return self._model

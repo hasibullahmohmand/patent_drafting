@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from packages.models.embeddings.base import (
     EmbeddingModelSpec,
     OllamaEmbedder,
@@ -82,7 +84,21 @@ class EmbeddingGemmaOllamaEmbedder(OllamaEmbedder):
 
 
 class EmbeddingGemmaSentenceTransformersEmbedder(SentenceTransformersEmbedder):
-    """EmbeddingGemma 2 running via sentence-transformers."""
+    """EmbeddingGemma 2 running via sentence-transformers (text-only backbone)."""
+
+    def __init__(
+        self,
+        spec: EmbeddingModelSpec,
+        *,
+        device: str | None = None,
+        config_kwargs: dict[str, Any] | None = None,
+    ) -> None:
+        resolved_config = (
+            {"vision_config": None, "audio_config": None}
+            if config_kwargs is None
+            else config_kwargs
+        )
+        super().__init__(spec, device=device, config_kwargs=resolved_config)
 
     def format_document(self, text: str) -> str:
         return _format_gemma_document(text)

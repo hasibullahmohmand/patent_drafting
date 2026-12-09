@@ -85,6 +85,7 @@ data/processed/*.xlsx
 data/processed/*.jsonl
 data/processed/*.jsonl.gz
 data/processed/*.zip
+data/processed/*_embeddings*/
 data/processed/*.npy
 data/processed/*.npz
 data/processed/*.f32

@@ -345,6 +345,10 @@ class TestModelRegistryAndEmbedders(unittest.TestCase):
         gemma_fp32 = create_embedder("embeddinggemma-2-hf-fp32")
         self.assertEqual(gemma_fp32.spec.quantization, "fp32")
         self.assertEqual(gemma_fp32.spec.dimensions, 768)
+        self.assertEqual(
+            gemma_fp32.config_kwargs,
+            {"vision_config": None, "audio_config": None},
+        )
 
         qwen = create_embedder("qwen3-embedding-0.6b")
         self.assertIsInstance(qwen, Qwen3OllamaEmbedder)
@@ -595,6 +599,16 @@ class TestPgvectorAndGeneratorPipeline(unittest.TestCase):
                 self.assertAlmostEqual(parsed_vec[0], 0.6, places=5)
                 self.assertAlmostEqual(parsed_vec[1], 0.8, places=5)
 
+                # Import from extracted bundle directory as well
+                bundle_dir = Path(tmpdir) / "extracted_embeddings"
+                bundle_dir.mkdir()
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    zf.extractall(bundle_dir)
+                dir_imp = import_embeddings_from_file(bundle_dir, batch_size=2, show_progress=False)
+                self.assertEqual(dir_imp.model_key, spec.key)
+                self.assertEqual(dir_imp.imported_rows, 4)
+                self.assertEqual(dir_imp.db_counts["definition_embeddings"], 4)
+
                 # Reject mismatched --model override
                 with self.assertRaises(ValueError):
                     import_embeddings_from_file(
@@ -620,6 +634,9 @@ class TestPgvectorAndGeneratorPipeline(unittest.TestCase):
         self.assertGreaterEqual(len(nb["cells"]), 5)
         joined_source = "\n".join("".join(c["source"]) for c in nb["cells"])
         self.assertIn("qwen3-embedding-0.6b-hf-fp16", joined_source)
+        self.assertIn("patentsberta-fp16", joined_source)
+        self.assertIn("embeddinggemma-2-hf", joined_source)
+        self.assertIn("texts_all_5reps.jsonl.gz", joined_source)
         self.assertIn("patent_rag_embeddings_v1", joined_source)
 
 

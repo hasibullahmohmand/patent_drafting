@@ -501,83 +501,113 @@ def export_texts_for_embedding(
     )
 
 
+def _parse_bundle_payload(
+    manifest_bytes: bytes,
+    records_bytes: bytes,
+    vectors_bytes: bytes,
+    *,
+    source: Path,
+    model_key: str | None,
+) -> tuple[EmbeddingModelSpec, list[tuple[int, str, int, str]], bytes]:
+    """Validate and unpack ``manifest.json``, ``records.jsonl``, and ``vectors.f32``."""
+    manifest = json.loads(manifest_bytes.decode("utf-8"))
+    if manifest.get("format") != "patent_rag_embeddings_v1":
+        raise ValueError(
+            f"Unsupported bundle format in {source}: {manifest.get('format')!r}"
+        )
+    if manifest.get("dtype") != "float32":
+        raise ValueError(
+            f"Unsupported bundle dtype in {source}: {manifest.get('dtype')!r}"
+        )
+
+    manifest_model_key = str(manifest.get("model_key", "")).strip()
+    if not manifest_model_key:
+        raise ValueError(f"Bundle manifest.json in {source} is missing 'model_key'.")
+    if model_key is not None and model_key != manifest_model_key:
+        raise ValueError(
+            f"Model key mismatch: --model={model_key!r} does not match "
+            f"manifest model_key={manifest_model_key!r}."
+        )
+
+    resolved_key = model_key or manifest_model_key
+    model_spec = get_model_spec(resolved_key)
+    manifest_dims = int(manifest.get("dimensions", -1))
+    if manifest_dims != model_spec.dimensions:
+        raise ValueError(
+            f"Dimension mismatch in {source}: manifest has {manifest_dims}, "
+            f"model {model_spec.key!r} expects {model_spec.dimensions}."
+        )
+
+    expected_count = int(manifest.get("count", -1))
+    records_raw = records_bytes.decode("utf-8").splitlines()
+    records: list[tuple[int, str, int, str]] = []
+    for line in records_raw:
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        records.append(
+            (
+                int(item["definition_id"]),
+                str(item["representation_name"]),
+                int(item.get("representation_version", 1)),
+                str(item["embedded_text"]),
+            )
+        )
+
+    if len(records) != expected_count:
+        raise ValueError(
+            f"Record count mismatch in {source}: manifest expects {expected_count}, "
+            f"found {len(records)} rows in records.jsonl."
+        )
+
+    expected_bytes = expected_count * model_spec.dimensions * 4
+    if len(vectors_bytes) != expected_bytes:
+        raise ValueError(
+            f"Binary vector byte length mismatch in {source}: expected "
+            f"{expected_bytes} bytes, got {len(vectors_bytes)}."
+        )
+    return model_spec, records, vectors_bytes
+
+
 def _load_import_bundle(
     source: Path,
     *,
     model_key: str | None,
 ) -> tuple[EmbeddingModelSpec, list[tuple[int, str, int, str]], bytes | list[list[float]]]:
-    """Load and validate either a ``.zip`` embedding bundle or ``.jsonl[.gz]`` file."""
-    if not source.is_file():
-        raise FileNotFoundError(f"Embedding import file not found: {source}")
+    """Load and validate an extracted bundle directory, ``.zip`` bundle, or ``.jsonl[.gz]`` file."""
+    if not source.exists():
+        raise FileNotFoundError(f"Embedding import path not found: {source}")
+
+    required = ("manifest.json", "records.jsonl", "vectors.f32")
+    if source.is_dir():
+        missing = [name for name in required if not (source / name).is_file()]
+        if missing:
+            raise ValueError(
+                f"Bundle directory {source} is missing required files: {', '.join(missing)}"
+            )
+        return _parse_bundle_payload(
+            (source / "manifest.json").read_bytes(),
+            (source / "records.jsonl").read_bytes(),
+            (source / "vectors.f32").read_bytes(),
+            source=source,
+            model_key=model_key,
+        )
 
     if source.suffix.lower() == ".zip":
         with zipfile.ZipFile(source, "r") as zf:
             names = set(zf.namelist())
-            required = {"manifest.json", "records.jsonl", "vectors.f32"}
-            missing = sorted(required - names)
+            missing = sorted(set(required) - names)
             if missing:
                 raise ValueError(
                     f"Zip bundle {source} is missing required files: {', '.join(missing)}"
                 )
-
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            if manifest.get("format") != "patent_rag_embeddings_v1":
-                raise ValueError(
-                    f"Unsupported zip bundle format: {manifest.get('format')!r}"
-                )
-            if manifest.get("dtype") != "float32":
-                raise ValueError(
-                    f"Unsupported zip bundle dtype: {manifest.get('dtype')!r}"
-                )
-
-            manifest_model_key = str(manifest.get("model_key", "")).strip()
-            if not manifest_model_key:
-                raise ValueError("Zip manifest.json is missing 'model_key'.")
-            if model_key is not None and model_key != manifest_model_key:
-                raise ValueError(
-                    f"Model key mismatch: --model={model_key!r} does not match "
-                    f"manifest model_key={manifest_model_key!r}."
-                )
-
-            resolved_key = model_key or manifest_model_key
-            model_spec = get_model_spec(resolved_key)
-            manifest_dims = int(manifest.get("dimensions", -1))
-            if manifest_dims != model_spec.dimensions:
-                raise ValueError(
-                    f"Dimension mismatch in {source}: manifest has {manifest_dims}, "
-                    f"model {model_spec.key!r} expects {model_spec.dimensions}."
-                )
-
-            expected_count = int(manifest.get("count", -1))
-            records_raw = zf.read("records.jsonl").decode("utf-8").splitlines()
-            records: list[tuple[int, str, int, str]] = []
-            for line in records_raw:
-                if not line.strip():
-                    continue
-                item = json.loads(line)
-                records.append(
-                    (
-                        int(item["definition_id"]),
-                        str(item["representation_name"]),
-                        int(item.get("representation_version", 1)),
-                        str(item["embedded_text"]),
-                    )
-                )
-
-            if len(records) != expected_count:
-                raise ValueError(
-                    f"Record count mismatch in {source}: manifest expects {expected_count}, "
-                    f"found {len(records)} rows in records.jsonl."
-                )
-
-            vectors_bytes = zf.read("vectors.f32")
-            expected_bytes = expected_count * model_spec.dimensions * 4
-            if len(vectors_bytes) != expected_bytes:
-                raise ValueError(
-                    f"Binary vector byte length mismatch in {source}: expected "
-                    f"{expected_bytes} bytes, got {len(vectors_bytes)}."
-                )
-            return model_spec, records, vectors_bytes
+            return _parse_bundle_payload(
+                zf.read("manifest.json"),
+                zf.read("records.jsonl"),
+                zf.read("vectors.f32"),
+                source=source,
+                model_key=model_key,
+            )
 
     if model_key is None:
         raise ValueError(
