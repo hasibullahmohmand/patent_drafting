@@ -79,6 +79,8 @@ logs/
 compose.override.yaml
 docker-compose.override.yaml
 
-# RAG data files
-packages/rag/Tarifname_Unsurlar_EPO_Split.xlsx
-packages/rag/TUSAŞ_Tarifname Unsur Referans ve Tanım Verileri.xlsx
+# RAG data files (keep .gitkeep tracked, ignore corporate Excel datasets)
+data/raw/*.xlsx
+data/processed/*.xlsx
+data/evaluation/*.xlsx
+packages/rag/*.xlsx
