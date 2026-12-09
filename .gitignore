@@ -82,5 +82,11 @@ docker-compose.override.yaml
 # RAG data files (keep .gitkeep tracked, ignore corporate Excel datasets)
 data/raw/*.xlsx
 data/processed/*.xlsx
+data/processed/*.jsonl
+data/processed/*.jsonl.gz
+data/processed/*.zip
+data/processed/*.npy
+data/processed/*.npz
+data/processed/*.f32
 data/evaluation/*.xlsx
 packages/rag/*.xlsx
