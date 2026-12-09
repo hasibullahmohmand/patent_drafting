@@ -38,6 +38,7 @@ class CleanedPatent:
     file_name: str
     title: str
     all_elements: list[str]
+    all_elements_source: str
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class CleanedDefinition:
     definition_hash: str
     source_position: str | None
     source_rows: list[int]
+    source_provenance: list[dict[str, int | str | None]]
 
 
 @dataclass(frozen=True)
@@ -123,10 +125,10 @@ def _dedupe_tokens_turkish(tokens: Sequence[str]) -> list[str]:
 def _resolve_all_elements(
     raw_g_counts: Counter[str],
     patent_element_names: Sequence[str],
-) -> tuple[list[str], bool]:
+) -> tuple[list[str], str]:
     """Select the ``all_elements`` candidate matching the patent's actual elements.
 
-    Returns ``(deduped_elements, used_fallback)``.
+    Returns ``(deduped_elements, all_elements_source)``.
     """
     actual_norm = {normalize_turkish(name) for name in patent_element_names if name}
     best_tokens: list[str] = []
@@ -141,8 +143,9 @@ def _resolve_all_elements(
             best_tokens = tokens
 
     if best_score[0] <= 0:
-        return _dedupe_tokens_turkish(patent_element_names), True
-    return best_tokens, False
+        return _dedupe_tokens_turkish(patent_element_names), "reconstructed_from_elements"
+    source = "selected_highest_overlap" if len(raw_g_counts) > 1 else "original_column_g"
+    return best_tokens, source
 
 
 def _compute_definition_hash(definition: str) -> str:
@@ -210,8 +213,8 @@ def clean_sheet(sheet: WorkbookSheet) -> CleanedDataset:
     element_names_by_patent: dict[str, list[str]] = defaultdict(list)
 
     elements_map: dict[tuple[str, str, str], CleanedElement] = {}
-    defs_rows: dict[tuple[str, str, str, str], list[int]] = defaultdict(list)
-    defs_meta: dict[tuple[str, str, str, str], tuple[str, str | None]] = {}
+    defs_provenance: dict[tuple[str, str, str, str], dict[int, str | None]] = defaultdict(dict)
+    defs_text: dict[tuple[str, str, str, str], str] = {}
 
     for excel_row, item in staged_rows:
         canonical_fn = canonical_file_map[normalize_turkish(item["file_name"])]
@@ -230,12 +233,9 @@ def clean_sheet(sheet: WorkbookSheet) -> CleanedDataset:
 
         def_hash = _compute_definition_hash(item["definition"])
         def_key = (canonical_fn, item["ref"], item["name"], def_hash)
-        defs_rows[def_key].append(excel_row)
-        if def_key not in defs_meta:
-            pos = item["konum"] if item["konum"] else None
-            defs_meta[def_key] = (item["definition"], pos)
-        elif defs_meta[def_key][1] is None and item["konum"]:
-            defs_meta[def_key] = (defs_meta[def_key][0], item["konum"])
+        pos = item["konum"] if item["konum"] else None
+        defs_provenance[def_key][excel_row] = pos
+        defs_text.setdefault(def_key, item["definition"])
 
     patents: list[CleanedPatent] = []
     resolved_multi_g: list[str] = []
@@ -243,12 +243,14 @@ def clean_sheet(sheet: WorkbookSheet) -> CleanedDataset:
 
     for canonical_fn in titles_by_patent:
         g_counts = g_counts_by_patent[canonical_fn]
-        if len(g_counts) > 1:
-            resolved_multi_g.append(canonical_fn)
-        all_elements, used_fallback = _resolve_all_elements(
+        all_elements, elements_source = _resolve_all_elements(
             g_counts, element_names_by_patent[canonical_fn]
         )
-        if used_fallback:
+        if elements_source == "selected_highest_overlap":
+            resolved_multi_g.append(canonical_fn)
+        elif elements_source == "reconstructed_from_elements":
+            if len(g_counts) > 1:
+                resolved_multi_g.append(canonical_fn)
             fallback_g.append(canonical_fn)
 
         patents.append(
@@ -257,22 +259,29 @@ def clean_sheet(sheet: WorkbookSheet) -> CleanedDataset:
                 file_name=canonical_fn,
                 title=_pick_canonical_text(titles_by_patent[canonical_fn]),
                 all_elements=all_elements,
+                all_elements_source=elements_source,
             )
         )
 
     definitions: list[CleanedDefinition] = []
-    for def_key, row_nums in defs_rows.items():
+    for def_key, row_pos_map in defs_provenance.items():
         canonical_fn, ref, name, def_hash = def_key
-        definition_text, source_pos = defs_meta[def_key]
+        provenance = [
+            {"row": r, "position": row_pos_map[r]}
+            for r in sorted(row_pos_map)
+        ]
+        source_rows = [entry["row"] for entry in provenance]
+        primary_pos = next((entry["position"] for entry in provenance if entry["position"]), None)
         definitions.append(
             CleanedDefinition(
                 patent_file_name=canonical_fn,
                 reference_number=ref,
                 element_name=name,
-                definition=definition_text,
+                definition=defs_text[def_key],
                 definition_hash=def_hash,
-                source_position=source_pos,
-                source_rows=sorted(set(row_nums)),
+                source_position=primary_pos,  # type: ignore[arg-type]
+                source_rows=source_rows,  # type: ignore[arg-type]
+                source_provenance=provenance,
             )
         )
 
@@ -308,8 +317,10 @@ def _print_report(dataset: CleanedDataset) -> None:
     print(f"Cleaned patents:       {r.cleaned_patents} (exact dup groups in raw: {v.exact_duplicate_groups}, diff-pos groups: {v.same_definition_diff_position_groups})")
     print(f"Cleaned elements:      {r.cleaned_elements}")
     print(f"Cleaned definitions:   {r.cleaned_definitions} (merged duplicates: {r.merged_duplicate_definitions})")
+    source_counts = dict(Counter(p.all_elements_source for p in dataset.patents))
     print(f"Resolved multi-G:      {r.resolved_multi_all_elements_files}")
     print(f"Fallback all_elements: {r.fallback_all_elements_files}")
+    print(f"all_elements_source:   {source_counts}")
     print(f"Long name warnings:    {len(r.long_element_name_warnings)}")
 
 

@@ -10,6 +10,12 @@ CREATE TABLE IF NOT EXISTS patents (
     file_name TEXT NOT NULL UNIQUE,
     title TEXT,
     all_elements TEXT[] NOT NULL DEFAULT '{}',
+    all_elements_source TEXT NOT NULL DEFAULT 'original_column_g'
+        CHECK (all_elements_source IN (
+            'original_column_g',
+            'selected_highest_overlap',
+            'reconstructed_from_elements'
+        )),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -44,6 +50,11 @@ CREATE TABLE IF NOT EXISTS element_definitions (
     source_position TEXT,
     source_rows INTEGER[] NOT NULL
         CHECK (cardinality(source_rows) > 0),
+    source_provenance JSONB NOT NULL
+        CHECK (
+            jsonb_typeof(source_provenance) = 'array'
+            AND jsonb_array_length(source_provenance) > 0
+        ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (element_id, definition_hash)
 );

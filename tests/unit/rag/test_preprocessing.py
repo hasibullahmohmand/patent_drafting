@@ -103,6 +103,14 @@ class TestPreprocessing(unittest.TestCase):
         self.assertEqual(len(result.definitions), 1)
         self.assertEqual(result.definitions[0].source_rows, [2, 3, 4])
         self.assertEqual(result.definitions[0].source_position, "(1, 0)")
+        self.assertEqual(
+            result.definitions[0].source_provenance,
+            [
+                {"row": 2, "position": "(1, 0)"},
+                {"row": 3, "position": "(1, 0)"},
+                {"row": 4, "position": "(5, 0)"},
+            ],
+        )
 
     def test_resolves_multi_all_elements_and_zero_overlap_fallback(self) -> None:
         sheet = _make_sheet([
@@ -136,11 +144,22 @@ class TestPreprocessing(unittest.TestCase):
                 file_name="P0429_1_Güç Aktarım Mekanizması",
                 all_elements="alakasız a, alakasız b",
             ),
+            # Standard single-G patent
+            _make_row(
+                ref="1",
+                name="gövde",
+                definition="gövde (1)",
+                file_name="P0022_Bir Hava Aracı.xlsx",
+                all_elements="gövde, kanat",
+            ),
         ])
         result = clean_sheet(sheet)
         by_fn = {p.file_name: p for p in result.patents}
         self.assertEqual(by_fn["P0313_2_Hava Aracı"].all_elements, ["silah", "fırlatıcı", "gövde"])
+        self.assertEqual(by_fn["P0313_2_Hava Aracı"].all_elements_source, "selected_highest_overlap")
         self.assertEqual(by_fn["P0429_1_Güç Aktarım Mekanizması"].all_elements, ["şaft", "rulman"])
+        self.assertEqual(by_fn["P0429_1_Güç Aktarım Mekanizması"].all_elements_source, "reconstructed_from_elements")
+        self.assertEqual(by_fn["P0022_Bir Hava Aracı.xlsx"].all_elements_source, "original_column_g")
         self.assertEqual(result.report.fallback_all_elements_files, ["P0429_1_Güç Aktarım Mekanizması"])
 
 
