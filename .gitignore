@@ -78,3 +78,7 @@ logs/
 # Docker local overrides
 compose.override.yaml
 docker-compose.override.yaml
+
+# RAG data files
+packages/rag/Tarifname_Unsurlar_EPO_Split.xlsx
+packages/rag/TUSAŞ_Tarifname Unsur Referans ve Tanım Verileri.xlsx
