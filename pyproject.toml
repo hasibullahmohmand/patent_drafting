@@ -1,0 +1,42 @@
+
+[project]
+name = "patent-drafting"
+version = "0.1.0"
+description = "AI-assisted patent drafting system"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "packages",
+    "apps/api",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.24,<2",
+    "ruff>=0.9,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests",
+    "packages/tests",
+    "apps/api/tests",
+]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

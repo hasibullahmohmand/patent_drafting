@@ -1,0 +1,28 @@
+
+[project]
+name = "patent-core"
+version = "0.1.0"
+description = "Core AI components for patent drafting"
+requires-python = ">=3.12,<3.13"
+
+dependencies = [
+    "pydantic>=2.10,<3",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = [
+    "patent_core",
+    "patent_core.agents",
+    "patent_core.domain",
+    "patent_core.models",
+    "patent_core.graphs",
+    "patent_core.rag",
+    "patent_core.evaluation",
+]
+
+[tool.setuptools.package-dir]
+patent_core = "."
