@@ -1,4 +1,3 @@
-
 [project]
 name = "patent-core"
 version = "0.1.0"
@@ -15,14 +14,14 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = [
-    "patent_core",
-    "patent_core.agents",
-    "patent_core.domain",
-    "patent_core.models",
-    "patent_core.graphs",
-    "patent_core.rag",
-    "patent_core.evaluation",
+    "packages",
+    "packages.agents",
+    "packages.domain",
+    "packages.models",
+    "packages.graphs",
+    "packages.rag",
+    "packages.evaluation",
 ]
 
 [tool.setuptools.package-dir]
-patent_core = "."
+packages = "."
