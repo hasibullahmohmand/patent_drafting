@@ -2,7 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from packages.agents.element_definitions import build_request, suggest_definitions
+from packages.agents.element_definitions import build_request, same_root, suggest_definitions
 from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord
 
@@ -92,3 +92,22 @@ def test_feature_from_an_old_patent_is_sent_back():
     feedback = model.requests[1][-1].content
     assert result.attempts == 2 and result.problems == []
     assert "1. öneriye" in feedback and "kapağı" in feedback and "2. öneriye" not in feedback
+
+
+@pytest.mark.parametrize("first, second", [("giren", "girer"), ("delik", "deliğe"), ("kanat", "kanadı"), ("sabitler", "sabitleyen"), ("pim", "pimin")])
+def test_forms_of_the_same_word_match(first, second):
+    assert same_root(first, second)
+
+
+def test_similar_looking_words_do_not_match():
+    assert not same_root("kanal", "kanat") and not same_root("kanal", "kanadı")
+    assert not same_root("burç", "bu") and not same_root("yerleşen", "yer")
+
+
+def test_records_are_hidden_if_the_model_keeps_copying():
+    copy = options("P0001-R2", texts=("kapağı tutan", "kapağı açan", "kapağı kilitleyen"))
+    model = FakeModel(copy, copy, options("P0001-R2"))
+    result = suggest_definitions(model, ELEMENT, "katlanır kanat", RECORDS)
+    assert "P0001-R2" not in model.requests[2][1].content
+    assert result.problems == [] and not result.used_records
+    assert not any(s.has_corporate_source for s in result.output.suggestions)

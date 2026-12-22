@@ -40,7 +40,7 @@ def main(workbook: str, models: list[str]) -> None:
             for number, suggestion in enumerate(result.output.suggestions, start=1):
                 source = ", ".join(suggestion.source_ids) or "no corporate source"
                 print(f"  {number}. {suggestion.text}  ({source})")
-            print(f"  attempts: {result.attempts}, time: {time.time() - start:.0f} s")
+            print(f"  attempts: {result.attempts}, records used: {result.used_records}, time: {time.time() - start:.0f} s")
             for problem in result.problems:
                 print("  OPEN PROBLEM:", problem)
 

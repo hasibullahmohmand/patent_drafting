@@ -1,6 +1,7 @@
 """Definition agent: writes three definition options for one technical element.
 
 Flow: corporate records -> model -> checks in code -> (if needed) retry with feedback.
+If the model keeps copying old patents, the last attempt hides the records from it.
 """
 
 import re
@@ -13,6 +14,7 @@ from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord, normalize
 
 MAX_ATTEMPTS = 3
+COPIED = "başka patentten özellik taşınmış"
 
 # Words that belong to patent style, not to a particular invention.
 STYLE_WORDS = normalize(
@@ -23,7 +25,11 @@ STYLE_WORDS = normalize(
 ).split()
 
 SYSTEM_PROMPT = """Sen bir patent mühendisine yardım eden bir asistansın.
-Verilen teknik unsur için birbirinden farklı üç tanım önerisi yaz.
+Verilen teknik unsur için üç tanım önerisi yaz:
+- 1. öneri yalnızca unsurun işlevini anlatsın.
+- 2. öneri yalnızca unsurun diğer parçalarla bağlantısını anlatsın.
+- 3. öneri işlevi ve bağlantıyı birlikte anlatsın.
+Bağlantı belirtilmemişse üç öneri de işlevi farklı cümle kuruluşlarıyla anlatsın.
 
 Kurallar:
 1. Unsur adını harfi harfine kullan, eş anlamlısını yazma.
@@ -40,6 +46,7 @@ class DefinitionResult:
     records: list[CorporateRecord]
     attempts: int
     problems: list[str]  # still open after the last attempt; the expert must see these
+    used_records: bool  # False if there were no records or they had to be hidden
 
 
 def describe_invention(element: TechnicalElement, title: str) -> str:
@@ -54,17 +61,35 @@ def build_request(element: TechnicalElement, title: str, records: list[Corporate
     return f"BU BULUŞ\n{describe_invention(element, title)}\n\nKURUMSAL KAYITLAR\n{examples}"
 
 
+def root(word: str) -> str:
+    """Rough word root: undo consonant softening and cut common verb endings."""
+    word = word.translate(str.maketrans("ğdbc", "ktpç"))  # deliğe -> delike, kanadı -> kanatı
+    return re.sub(r"(?<=\w{3})(erek|arak|en|an|er|ar|ir|ır|ur|ür)$", "", word)
+
+
+def same_root(first: str, second: str) -> bool:
+    """'giren' and 'girer' match, 'kanal' and 'kanat' do not."""
+    short, long = sorted((root(first), root(second)), key=len)
+    if short == long or (len(short) >= 5 and short[:5] == long[:5]):
+        return True
+    if len(short) < 3 or not long.startswith(short):
+        return False  # 'bu' is not the root of 'burç'
+    return len(short) >= 4 or len(long) - len(short) <= 2  # 'pim' and 'pimin', not 'yer' and 'yerleşen'
+
+
 def copied_words(text: str, invention: str, records: list[CorporateRecord]) -> list[str]:
     """Words that come from an old patent and have no basis in this invention."""
 
-    def beginnings(value: str) -> set[str]:
-        # Four letters are enough to match 'girer' with 'giren' and 'delik' with 'deliğe'.
-        return {word[:4] for word in re.findall(r"\w+", normalize(value))}
+    def words(value: str) -> list[str]:
+        return list(dict.fromkeys(re.findall(r"\w+", normalize(value))))  # unique, in order
 
-    known = beginnings(invention) | {word[:4] for word in STYLE_WORDS}
-    old = beginnings(" ".join(record.definition for record in records))
-    words = dict.fromkeys(re.findall(r"\w+", normalize(text)))  # unique, in order
-    return [word for word in words if word[:4] in old and word[:4] not in known]
+    known = words(invention) + STYLE_WORDS
+    old = words(" ".join(record.definition for record in records))
+    return [
+        word
+        for word in words(text)
+        if not any(same_root(word, k) for k in known) and any(same_root(word, o) for o in old)
+    ]
 
 
 def find_problems(
@@ -88,7 +113,7 @@ def find_problems(
         copied = copied_words(suggestion.text, invention, records)
         if copied:
             problems.append(
-                f"{number}. öneriye başka patentten özellik taşınmış: {', '.join(copied)}. "
+                f"{number}. öneriye {COPIED}: {', '.join(copied)}. "
                 "Bunları çıkar, yalnızca BU BULUŞ bölümünü anlat."
             )
     return problems
@@ -113,24 +138,31 @@ def suggest_definitions(
     records = [record for record in records if record.same_name]
     known_ids = {record.source_id for record in records}
     model = llm.with_structured_output(DefinitionSuggestions, include_raw=True)
-    messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(build_request(element, title, records))]
+    first_messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(build_request(element, title, records))]
+    messages = first_messages
 
     best: DefinitionSuggestions | None = None
     problems: list[str] = []
+    used_records = bool(records)
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        hide_records = attempt == MAX_ATTEMPTS and any(COPIED in problem for problem in problems)
+        if hide_records:
+            messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(build_request(element, title, []))]
         answer = model.invoke(messages)
         output = answer["parsed"]
         if output is None:
             current = ["Cevap istenen biçime uymuyor."]
         else:
+            if hide_records:  # this answer cannot be based on records it did not see
+                output = remove_invented_sources(output, set())
             current = find_problems(output, element, title, records)
             if best is None or len(current) <= len(problems):
-                best, problems = output, current
+                best, problems, used_records = output, current, bool(records) and not hide_records
             if not current:
                 break
         feedback = "Şu hataları düzelt ve üç öneriyi yeniden yaz:\n- " + "\n- ".join(current)
-        messages = [*messages[:2], answer["raw"], HumanMessage(feedback)]
+        messages = [*first_messages, answer["raw"], HumanMessage(feedback)]
 
     if best is None:
         raise ValueError(f"The model gave no valid answer in {MAX_ATTEMPTS} attempts.")
-    return DefinitionResult(remove_invented_sources(best, known_ids), records, attempt, problems)
+    return DefinitionResult(remove_invented_sources(best, known_ids), records, attempt, problems, used_records)
