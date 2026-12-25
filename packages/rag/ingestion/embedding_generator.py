@@ -1,10 +1,15 @@
-"""Resumable batch embedding generation pipeline from PostgreSQL to pgvector.
+"""Unified resumable embedding pipeline for definition-level and patent-level pgvector tables.
 
 Usage:
-    python -m packages.rag.ingestion.embedding_generator \\
-        --model qwen3-embedding-0.6b \\
-        --representations name_definition full_context \\
-        [--batch-size 32] [--limit 64] [--sync-catalog] [--dry-run] [--env-file .env]
+    # Definition-level (default):
+    python -m packages.rag.ingestion.embedding_generator --export-texts data/processed/texts_all_5reps.jsonl.gz
+    python -m packages.rag.ingestion.embedding_generator --import-embeddings "data/processed/<bundle>.zip"
+
+    # Patent-level (ARIES Phase 1):
+    python -m packages.rag.ingestion.embedding_generator --scope patent --export-texts data/processed/patent_texts_2reps.jsonl.gz --runtime-zip data/processed/patent_embed_runtime.zip
+    python -m packages.rag.ingestion.embedding_generator --scope patent --generate-bundle data/processed/patent_texts_2reps.jsonl.gz --output-bundle data/processed/<model>_patent_embeddings.zip --model patentsberta-fp16
+    python -m packages.rag.ingestion.embedding_generator --import-embeddings "data/processed/<bundle>.zip"
+    python -m packages.rag.ingestion.embedding_generator --verify
 """
 
 from __future__ import annotations
@@ -18,7 +23,6 @@ from pathlib import Path
 import struct
 import time
 from typing import Any, Sequence
-import zipfile
 
 from packages.models.embeddings.base import (
     BaseEmbedder,
@@ -28,6 +32,7 @@ from packages.models.embeddings.base import (
 )
 from packages.models.embeddings.factory import (
     DEFAULT_COMPARISON_MODEL_KEYS,
+    DEFAULT_PATENT_MODEL_KEYS,
     create_embedder,
     get_model_spec,
 )
@@ -36,18 +41,36 @@ from packages.rag.database.repositories import (
     count_element_definitions,
     count_existing_embeddings,
     fetch_definitions_for_embedding,
+    fetch_embedding_coverage,
+    fetch_existing_patent_embeddings_meta,
+    fetch_patent_embedding_coverage,
+    fetch_patents_by_file_names,
+    fetch_patents_for_embedding,
     fetch_table_counts,
     upsert_definition_embeddings,
     upsert_embedding_model,
     upsert_embedding_representation,
+    upsert_patent_embeddings,
+)
+from packages.rag.ingestion.embedding_bundle import (
+    encode_exported_texts_to_bundle,
+    load_embedding_bundle,
+    package_colab_runtime,
 )
 from packages.rag.ingestion.text_builder import (
     DEFAULT_ACTIVE_REPRESENTATIONS,
+    DEFAULT_PATENT_REPRESENTATIONS,
     RepresentationSpec,
+    compute_patent_source_hash,
+    dedupe_elements_preserve_order,
     get_representation_spec,
     list_representation_specs,
+    normalize_surface_text,
+    render_patent_representation,
     render_representation,
 )
+
+DEFAULT_MIGRATION_PATH = Path("deploy/postgres/migrations/001_add_patent_embeddings.sql")
 
 
 @dataclass(frozen=True)
@@ -88,6 +111,9 @@ class ExportSummary:
     representations: list[str]
     exported_rows: int
     elapsed_seconds: float
+    scope: str = "definition"
+    runtime_zip_path: str | None = None
+    missing_title_warnings: int = 0
 
 
 @dataclass(frozen=True)
@@ -102,6 +128,10 @@ class ImportSummary:
     representation_counts: dict[str, int]
     db_counts: dict[str, int]
     elapsed_seconds: float
+    scope: str = "definition"
+    skipped_unchanged: int = 0
+    updated_rows: int = 0
+    id_remapped_warnings: int = 0
 
 
 def sync_registries(
@@ -172,6 +202,7 @@ def _resolve_target_specs(
     representation_names: Sequence[str],
     *,
     sync_catalog: bool,
+    scope: str = "definition",
 ) -> tuple[
     EmbeddingModelSpec,
     list[RepresentationSpec],
@@ -182,7 +213,7 @@ def _resolve_target_specs(
     deduped_rep_names = list(dict.fromkeys(representation_names))
     if not deduped_rep_names:
         raise ValueError("At least one representation name must be provided.")
-    rep_specs = [get_representation_spec(name) for name in deduped_rep_names]
+    rep_specs = [get_representation_spec(name, scope=scope) for name in deduped_rep_names]
 
     if sync_catalog:
         models_to_sync: list[EmbeddingModelSpec] = [
@@ -190,7 +221,9 @@ def _resolve_target_specs(
         ]
         if model_spec.key not in {m.key for m in models_to_sync}:
             models_to_sync.append(model_spec)
-        reps_to_sync = list_representation_specs()
+        reps_to_sync = list_representation_specs(scope="definition")
+        if scope == "patent":
+            reps_to_sync.extend(list_representation_specs(scope="patent"))
     else:
         models_to_sync = [model_spec]
         reps_to_sync = rep_specs
@@ -198,10 +231,180 @@ def _resolve_target_specs(
     return model_spec, rep_specs, models_to_sync, reps_to_sync
 
 
+def _run_patent_embedding_generation(
+    *,
+    model_spec: EmbeddingModelSpec,
+    rep_specs: Sequence[RepresentationSpec],
+    models_to_sync: Sequence[EmbeddingModelSpec],
+    reps_to_sync: Sequence[RepresentationSpec],
+    effective_batch_size: int,
+    limit: int | None,
+    overwrite: bool,
+    dry_run: bool,
+    dsn: str | None,
+    env_file: Path | str | None,
+    ollama_base_url: str | None,
+    device: str | None,
+    embedder: BaseEmbedder | None,
+    show_progress: bool,
+    started: float,
+) -> EmbeddingRunSummary:
+    rep_summaries: list[RepresentationRunSummary] = []
+    with get_connection(dsn=dsn, env_file=env_file) as conn:
+        if dry_run:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    patents = fetch_patents_for_embedding(cur, limit=limit)
+                    existing_model_id, existing_rep_ids = _lookup_existing_ids_readonly(
+                        cur, model_spec=model_spec, rep_specs=rep_specs
+                    )
+                    for rep_spec in rep_specs:
+                        rep_started = time.perf_counter()
+                        rep_id = existing_rep_ids.get(rep_spec.name)
+                        existing_meta = (
+                            fetch_existing_patent_embeddings_meta(
+                                cur, model_id=existing_model_id, representation_id=rep_id
+                            )
+                            if (not overwrite and existing_model_id is not None and rep_id is not None)
+                            else {}
+                        )
+                        pending_texts: list[str] = []
+                        skipped = 0
+                        for rec in patents:
+                            text = render_patent_representation(rec, rep_spec)
+                            sh = compute_patent_source_hash(
+                                rec,
+                                representation_name=rep_spec.name,
+                                representation_version=rep_spec.version,
+                                embedded_text=text,
+                            )
+                            if not overwrite and existing_meta.get(rec.patent_id) == (sh, text):
+                                skipped += 1
+                            else:
+                                pending_texts.append(text)
+                        rep_summaries.append(
+                            RepresentationRunSummary(
+                                representation_name=rep_spec.name,
+                                representation_version=rep_spec.version,
+                                representation_id=rep_id or 0,
+                                total_definitions=len(patents),
+                                skipped_existing=skipped,
+                                embedded_count=len(pending_texts),
+                                elapsed_seconds=round(time.perf_counter() - rep_started, 3),
+                                sample_embedded_text=pending_texts[0] if pending_texts else None,
+                            )
+                        )
+            return EmbeddingRunSummary(
+                model_key=model_spec.key,
+                model_name=model_spec.name,
+                model_id=existing_model_id or 0,
+                dimensions=model_spec.dimensions,
+                runtime=model_spec.runtime,
+                quantization=model_spec.quantization,
+                dry_run=True,
+                representations=rep_summaries,
+                db_counts=None,
+                total_elapsed_seconds=round(time.perf_counter() - started, 3),
+            )
+
+        active_embedder = embedder or create_embedder(
+            model_spec.key, base_url=ollama_base_url, device=device
+        )
+        try:
+            if isinstance(active_embedder, OllamaEmbedder):
+                active_embedder.check_available()
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    model_ids, rep_ids = sync_registries(
+                        cur, model_specs=models_to_sync, representation_specs=reps_to_sync
+                    )
+                    patents = fetch_patents_for_embedding(cur, limit=limit)
+            model_id = model_ids[model_spec.key]
+
+            for rep_spec in rep_specs:
+                rep_started = time.perf_counter()
+                rep_id = rep_ids[rep_spec.name]
+                with conn.transaction():
+                    with conn.cursor() as cur:
+                        existing_meta = (
+                            fetch_existing_patent_embeddings_meta(
+                                cur, model_id=model_id, representation_id=rep_id
+                            )
+                            if not overwrite
+                            else {}
+                        )
+
+                pending: list[tuple[int, str, str]] = []
+                skipped = 0
+                for rec in patents:
+                    text = render_patent_representation(rec, rep_spec)
+                    sh = compute_patent_source_hash(
+                        rec,
+                        representation_name=rep_spec.name,
+                        representation_version=rep_spec.version,
+                        embedded_text=text,
+                    )
+                    if not overwrite and existing_meta.get(rec.patent_id) == (sh, text):
+                        skipped += 1
+                    else:
+                        pending.append((rec.patent_id, text, sh))
+
+                if pending:
+                    texts = [t for _, t, _ in pending]
+                    vectors = active_embedder.embed_documents(
+                        texts, batch_size=effective_batch_size
+                    )
+                    rows = [
+                        (pid, model_id, rep_id, text, sh, vec)
+                        for (pid, text, sh), vec in zip(pending, vectors)
+                    ]
+                    with conn.transaction():
+                        with conn.cursor() as cur:
+                            upsert_patent_embeddings(cur, rows)
+                if show_progress:
+                    print(
+                        f"[{model_spec.key} | {rep_spec.name}] embedded={len(pending)}, "
+                        f"skipped={skipped}",
+                        flush=True,
+                    )
+                rep_summaries.append(
+                    RepresentationRunSummary(
+                        representation_name=rep_spec.name,
+                        representation_version=rep_spec.version,
+                        representation_id=rep_id,
+                        total_definitions=len(patents),
+                        skipped_existing=skipped,
+                        embedded_count=len(pending),
+                        elapsed_seconds=round(time.perf_counter() - rep_started, 3),
+                        sample_embedded_text=pending[0][1] if pending else None,
+                    )
+                )
+
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    db_counts = fetch_table_counts(cur)
+        finally:
+            active_embedder.unload()
+
+    return EmbeddingRunSummary(
+        model_key=model_spec.key,
+        model_name=model_spec.name,
+        model_id=model_id,
+        dimensions=model_spec.dimensions,
+        runtime=model_spec.runtime,
+        quantization=model_spec.quantization,
+        dry_run=False,
+        representations=rep_summaries,
+        db_counts=db_counts,
+        total_elapsed_seconds=round(time.perf_counter() - started, 3),
+    )
+
+
 def run_embedding_generation(
     *,
     model_key: str = "qwen3-embedding-0.6b",
-    representation_names: Sequence[str] = DEFAULT_ACTIVE_REPRESENTATIONS,
+    representation_names: Sequence[str] | None = None,
+    scope: str = "definition",
     batch_size: int | None = None,
     limit: int | None = None,
     overwrite: bool = False,
@@ -214,18 +417,43 @@ def run_embedding_generation(
     embedder: BaseEmbedder | None = None,
     show_progress: bool = True,
 ) -> EmbeddingRunSummary:
-    """Generate and persist dense embeddings for definitions in resumable batches."""
+    """Generate and persist dense embeddings for definitions or patents in resumable batches."""
     started = time.perf_counter()
     load_env(env_file)
 
+    effective_reps = (
+        representation_names
+        if representation_names is not None
+        else (DEFAULT_PATENT_REPRESENTATIONS if scope == "patent" else DEFAULT_ACTIVE_REPRESENTATIONS)
+    )
     model_spec, rep_specs, models_to_sync, reps_to_sync = _resolve_target_specs(
         model_key,
-        representation_names,
+        effective_reps,
         sync_catalog=sync_catalog,
+        scope=scope,
     )
     effective_batch_size = batch_size or model_spec.default_batch_size
     if effective_batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {effective_batch_size}.")
+
+    if scope == "patent":
+        return _run_patent_embedding_generation(
+            model_spec=model_spec,
+            rep_specs=rep_specs,
+            models_to_sync=models_to_sync,
+            reps_to_sync=reps_to_sync,
+            effective_batch_size=effective_batch_size,
+            limit=limit,
+            overwrite=overwrite,
+            dry_run=dry_run,
+            dsn=dsn,
+            env_file=env_file,
+            ollama_base_url=ollama_base_url,
+            device=device,
+            embedder=embedder,
+            show_progress=show_progress,
+            started=started,
+        )
 
     rep_summaries: list[RepresentationRunSummary] = []
 
@@ -453,200 +681,244 @@ def _print_summary(summary: EmbeddingRunSummary) -> None:
 def export_texts_for_embedding(
     output_path: Path | str,
     *,
-    representation_names: Sequence[str] = DEFAULT_ACTIVE_REPRESENTATIONS,
+    representation_names: Sequence[str] | None = None,
+    scope: str = "definition",
+    runtime_zip_path: Path | str | None = None,
+    repo_root: Path | str = Path("."),
     limit: int | None = None,
     dsn: str | None = None,
     env_file: Path | str | None = None,
 ) -> ExportSummary:
-    """Export rendered definition texts to UTF-8 JSONL (optionally ``.gz``) for offline GPU runs."""
+    """Export rendered definition or patent texts to UTF-8 JSONL (optionally ``.gz``)."""
     started = time.perf_counter()
     load_env(env_file)
 
-    deduped_rep_names = list(dict.fromkeys(representation_names))
+    effective_reps = (
+        representation_names
+        if representation_names is not None
+        else (DEFAULT_PATENT_REPRESENTATIONS if scope == "patent" else DEFAULT_ACTIVE_REPRESENTATIONS)
+    )
+    deduped_rep_names = list(dict.fromkeys(effective_reps))
     if not deduped_rep_names:
         raise ValueError("At least one representation name must be provided.")
-    rep_specs = [get_representation_spec(name) for name in deduped_rep_names]
+    rep_specs = [get_representation_spec(name, scope=scope) for name in deduped_rep_names]
 
     target = Path(output_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-
-    with get_connection(dsn=dsn, env_file=env_file) as conn:
-        with conn.cursor() as cur:
-            records = fetch_definitions_for_embedding(
-                cur,
-                only_missing=False,
-                limit=limit,
-            )
-
     exported = 0
+    missing_titles = 0
     opener = gzip.open if target.suffix.lower() == ".gz" else open
-    with opener(target, "wt", encoding="utf-8") as handle:
-        for rep_spec in rep_specs:
-            for rec in records:
-                rendered = render_representation(rec, rep_spec)
-                payload = {
-                    "definition_id": rec.definition_id,
-                    "representation_name": rep_spec.name,
-                    "representation_version": rep_spec.version,
-                    "embedded_text": rendered,
-                }
-                handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
-                exported += 1
 
+    if scope == "patent":
+        with get_connection(dsn=dsn, env_file=env_file) as conn:
+            with conn.cursor() as cur:
+                patents = fetch_patents_for_embedding(cur, limit=limit)
+        with opener(target, "wt", encoding="utf-8") as handle:
+            for rep_spec in rep_specs:
+                for rec in patents:
+                    if not dedupe_elements_preserve_order(rec.all_elements):
+                        raise ValueError(f"Patent {rec.file_name!r} has empty all_elements.")
+                    if "title" in rep_spec.template and not normalize_surface_text(rec.title or ""):
+                        missing_titles += 1
+                    rendered = render_patent_representation(rec, rep_spec)
+                    payload = {
+                        "patent_id": int(rec.patent_id),
+                        "patent_code": normalize_surface_text(rec.patent_code),
+                        "file_name": normalize_surface_text(rec.file_name),
+                        "all_elements_source": str(rec.all_elements_source),
+                        "representation_name": rep_spec.name,
+                        "representation_version": rep_spec.version,
+                        "embedded_text": rendered,
+                        "source_hash": compute_patent_source_hash(
+                            rec,
+                            representation_name=rep_spec.name,
+                            representation_version=rep_spec.version,
+                            embedded_text=rendered,
+                        ),
+                    }
+                    handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                    exported += 1
+    elif scope == "definition":
+        with get_connection(dsn=dsn, env_file=env_file) as conn:
+            with conn.cursor() as cur:
+                records = fetch_definitions_for_embedding(
+                    cur, only_missing=False, limit=limit
+                )
+        with opener(target, "wt", encoding="utf-8") as handle:
+            for rep_spec in rep_specs:
+                for rec in records:
+                    rendered = render_representation(rec, rep_spec)
+                    payload = {
+                        "definition_id": rec.definition_id,
+                        "representation_name": rep_spec.name,
+                        "representation_version": rep_spec.version,
+                        "embedded_text": rendered,
+                    }
+                    handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                    exported += 1
+    else:
+        raise ValueError(f"Unsupported scope {scope!r}. Choose 'definition' or 'patent'.")
+
+    runtime_zip_out = (
+        str(package_colab_runtime(repo_root, runtime_zip_path))
+        if runtime_zip_path is not None
+        else None
+    )
     return ExportSummary(
         output_path=str(target),
         representations=[rep.name for rep in rep_specs],
         exported_rows=exported,
         elapsed_seconds=round(time.perf_counter() - started, 3),
+        scope=scope,
+        runtime_zip_path=runtime_zip_out,
+        missing_title_warnings=missing_titles,
     )
 
 
-def _parse_bundle_payload(
-    manifest_bytes: bytes,
-    records_bytes: bytes,
-    vectors_bytes: bytes,
+def _import_patent_embeddings(
+    conn: Any,
     *,
     source: Path,
-    model_key: str | None,
-) -> tuple[EmbeddingModelSpec, list[tuple[int, str, int, str]], bytes]:
-    """Validate and unpack ``manifest.json``, ``records.jsonl``, and ``vectors.f32``."""
-    manifest = json.loads(manifest_bytes.decode("utf-8"))
-    if manifest.get("format") != "patent_rag_embeddings_v1":
-        raise ValueError(
-            f"Unsupported bundle format in {source}: {manifest.get('format')!r}"
-        )
-    if manifest.get("dtype") != "float32":
-        raise ValueError(
-            f"Unsupported bundle dtype in {source}: {manifest.get('dtype')!r}"
-        )
+    model_spec: EmbeddingModelSpec,
+    file_rep_specs: Sequence[RepresentationSpec],
+    records: Sequence[dict[str, Any]],
+    vector_payload: bytes | list[list[float]],
+    started: float,
+) -> ImportSummary:
+    dims = model_spec.dimensions
+    stride = dims * 4
+    rep_counts: Counter[str] = Counter()
+    inserted = updated = skipped_unchanged = id_remapped = 0
+    file_names = sorted({str(r["file_name"]) for r in records})
 
-    manifest_model_key = str(manifest.get("model_key", "")).strip()
-    if not manifest_model_key:
-        raise ValueError(f"Bundle manifest.json in {source} is missing 'model_key'.")
-    if model_key is not None and model_key != manifest_model_key:
-        raise ValueError(
-            f"Model key mismatch: --model={model_key!r} does not match "
-            f"manifest model_key={manifest_model_key!r}."
-        )
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM definition_embeddings;")
+            defs_before = int(cur.fetchone()[0])
 
-    resolved_key = model_key or manifest_model_key
-    model_spec = get_model_spec(resolved_key)
-    manifest_dims = int(manifest.get("dimensions", -1))
-    if manifest_dims != model_spec.dimensions:
-        raise ValueError(
-            f"Dimension mismatch in {source}: manifest has {manifest_dims}, "
-            f"model {model_spec.key!r} expects {model_spec.dimensions}."
-        )
-
-    expected_count = int(manifest.get("count", -1))
-    records_raw = records_bytes.decode("utf-8").splitlines()
-    records: list[tuple[int, str, int, str]] = []
-    for line in records_raw:
-        if not line.strip():
-            continue
-        item = json.loads(line)
-        records.append(
-            (
-                int(item["definition_id"]),
-                str(item["representation_name"]),
-                int(item.get("representation_version", 1)),
-                str(item["embedded_text"]),
+            model_ids, rep_ids = sync_registries(
+                cur, model_specs=[model_spec], representation_specs=file_rep_specs
             )
-        )
+            model_id = model_ids[model_spec.key]
 
-    if len(records) != expected_count:
-        raise ValueError(
-            f"Record count mismatch in {source}: manifest expects {expected_count}, "
-            f"found {len(records)} rows in records.jsonl."
-        )
-
-    expected_bytes = expected_count * model_spec.dimensions * 4
-    if len(vectors_bytes) != expected_bytes:
-        raise ValueError(
-            f"Binary vector byte length mismatch in {source}: expected "
-            f"{expected_bytes} bytes, got {len(vectors_bytes)}."
-        )
-    return model_spec, records, vectors_bytes
-
-
-def _load_import_bundle(
-    source: Path,
-    *,
-    model_key: str | None,
-) -> tuple[EmbeddingModelSpec, list[tuple[int, str, int, str]], bytes | list[list[float]]]:
-    """Load and validate an extracted bundle directory, ``.zip`` bundle, or ``.jsonl[.gz]`` file."""
-    if not source.exists():
-        raise FileNotFoundError(f"Embedding import path not found: {source}")
-
-    required = ("manifest.json", "records.jsonl", "vectors.f32")
-    if source.is_dir():
-        missing = [name for name in required if not (source / name).is_file()]
-        if missing:
-            raise ValueError(
-                f"Bundle directory {source} is missing required files: {', '.join(missing)}"
-            )
-        return _parse_bundle_payload(
-            (source / "manifest.json").read_bytes(),
-            (source / "records.jsonl").read_bytes(),
-            (source / "vectors.f32").read_bytes(),
-            source=source,
-            model_key=model_key,
-        )
-
-    if source.suffix.lower() == ".zip":
-        with zipfile.ZipFile(source, "r") as zf:
-            names = set(zf.namelist())
-            missing = sorted(set(required) - names)
-            if missing:
+            patents_by_file = fetch_patents_by_file_names(cur, file_names)
+            missing_files = sorted(set(file_names) - set(patents_by_file.keys()))
+            if missing_files:
                 raise ValueError(
-                    f"Zip bundle {source} is missing required files: {', '.join(missing)}"
+                    f"Bundle references {len(missing_files)} patent file_name(s) missing from "
+                    f"local patents table: {', '.join(missing_files[:10])}"
                 )
-            return _parse_bundle_payload(
-                zf.read("manifest.json"),
-                zf.read("records.jsonl"),
-                zf.read("vectors.f32"),
-                source=source,
-                model_key=model_key,
+
+            existing_meta = {
+                rid: fetch_existing_patent_embeddings_meta(
+                    cur, model_id=model_id, representation_id=rid
+                )
+                for rid in rep_ids.values()
+            }
+
+            if isinstance(vector_payload, (bytes, bytearray, memoryview)):
+                raw_vectors = [
+                    list(struct.unpack_from(f"<{dims}f", vector_payload, i * stride))
+                    for i in range(len(records))
+                ]
+            else:
+                raw_vectors = vector_payload
+
+            validated_vectors = validate_vectors(
+                raw_vectors,
+                expected_count=len(records),
+                expected_dimensions=dims,
+                normalize=model_spec.normalize,
             )
 
-    if model_key is None:
-        raise ValueError(
-            "--model is required when importing from a .jsonl or .jsonl.gz file."
-        )
-    model_spec = get_model_spec(model_key)
+            stale_files: list[str] = []
+            code_mismatches: list[str] = []
+            rows_to_upsert: list[tuple[int, int, int, str, str, Sequence[float]]] = []
+            for rec, vec in zip(records, validated_vectors):
+                fname = str(rec["file_name"])
+                rep_name = str(rec["representation_name"])
+                rep_ver = int(rec.get("representation_version", 1))
+                embedded_text = str(rec["embedded_text"])
+                artifact_hash = str(rec["source_hash"])
+                local_patent = patents_by_file[fname]
 
-    opener = gzip.open if source.suffix.lower() == ".gz" else open
-    records = []
-    vectors: list[list[float]] = []
-    with opener(source, "rt", encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
-            item = json.loads(line)
-            records.append(
-                (
-                    int(item["definition_id"]),
-                    str(item["representation_name"]),
-                    int(item.get("representation_version", 1)),
-                    str(item["embedded_text"]),
+                if "patent_code" in rec and str(rec["patent_code"]) != local_patent.patent_code:
+                    code_mismatches.append(
+                        f"{fname}: artifact={rec['patent_code']} vs db={local_patent.patent_code}"
+                    )
+                    continue
+                if "patent_id" in rec and int(rec["patent_id"]) != local_patent.patent_id:
+                    id_remapped += 1
+
+                expected_hash = compute_patent_source_hash(
+                    local_patent,
+                    representation_name=rep_name,
+                    representation_version=rep_ver,
+                    embedded_text=embedded_text,
                 )
-            )
-            vectors.append([float(x) for x in item["embedding"]])
+                if artifact_hash != expected_hash:
+                    stale_files.append(f"{fname} ({rep_name} v{rep_ver})")
+                    continue
 
-    return model_spec, records, vectors
+                rid = rep_ids[rep_name]
+                rep_counts[rep_name] += 1
+                prev = existing_meta[rid].get(local_patent.patent_id)
+                if prev is not None and prev == (artifact_hash, embedded_text):
+                    skipped_unchanged += 1
+                    continue
+
+                rows_to_upsert.append(
+                    (local_patent.patent_id, model_id, rid, embedded_text, artifact_hash, vec)
+                )
+                if prev is None:
+                    inserted += 1
+                else:
+                    updated += 1
+
+            if code_mismatches:
+                raise ValueError(
+                    "Patent code mismatch(es): " + "; ".join(code_mismatches[:5])
+                )
+            if stale_files:
+                raise ValueError(
+                    "Stale patent embedding(s) detected; source data changed since export for: "
+                    + ", ".join(stale_files[:10])
+                )
+            if rows_to_upsert:
+                upsert_patent_embeddings(cur, rows_to_upsert)
+
+            db_counts = fetch_table_counts(cur)
+            if db_counts["definition_embeddings"] != defs_before:
+                raise RuntimeError("Safety check failed: definition_embeddings count changed.")
+
+    return ImportSummary(
+        input_path=str(source),
+        model_key=model_spec.key,
+        model_id=model_id,
+        dimensions=dims,
+        imported_rows=inserted + updated,
+        representation_counts=dict(rep_counts),
+        db_counts=db_counts,
+        elapsed_seconds=round(time.perf_counter() - started, 3),
+        scope="patent",
+        skipped_unchanged=skipped_unchanged,
+        updated_rows=updated,
+        id_remapped_warnings=id_remapped,
+    )
 
 
 def import_embeddings_from_file(
     input_path: Path | str,
     *,
     model_key: str | None = None,
+    scope: str | None = None,
     batch_size: int = 256,
     sync_catalog: bool = False,
     dsn: str | None = None,
     env_file: Path | str | None = None,
     show_progress: bool = True,
 ) -> ImportSummary:
-    """Import precomputed embeddings from a Colab ``.zip`` bundle or ``.jsonl[.gz]`` into PostgreSQL."""
+    """Import precomputed definition or patent embeddings from a ``.zip`` bundle, dir, or ``.jsonl[.gz]``."""
     if batch_size <= 0:
         raise ValueError(f"batch_size must be positive, got {batch_size}.")
 
@@ -654,22 +926,39 @@ def import_embeddings_from_file(
     load_env(env_file)
 
     source = Path(input_path)
-    model_spec, records, vector_payload = _load_import_bundle(source, model_key=model_key)
+    model_spec, detected_scope, _manifest, records, vector_payload = load_embedding_bundle(
+        source, model_key=model_key, expected_scope=scope
+    )
     total_rows = len(records)
 
     unique_rep_keys = list(
-        dict.fromkeys((rep_name, rep_ver) for _, rep_name, rep_ver, _ in records)
+        dict.fromkeys(
+            (str(r["representation_name"]), int(r.get("representation_version", 1)))
+            for r in records
+        )
     )
     file_rep_specs = [
-        get_representation_spec(rep_name, version=rep_ver)
+        get_representation_spec(rep_name, version=rep_ver, scope=detected_scope)
         for rep_name, rep_ver in unique_rep_keys
     ]
+
+    if detected_scope == "patent":
+        with get_connection(dsn=dsn, env_file=env_file) as conn:
+            return _import_patent_embeddings(
+                conn,
+                source=source,
+                model_spec=model_spec,
+                file_rep_specs=file_rep_specs,
+                records=records,
+                vector_payload=vector_payload,
+                started=started,
+            )
 
     if sync_catalog:
         models_to_sync = [get_model_spec(k) for k in DEFAULT_COMPARISON_MODEL_KEYS]
         if model_spec.key not in {m.key for m in models_to_sync}:
             models_to_sync.append(model_spec)
-        reps_to_sync = list_representation_specs()
+        reps_to_sync = list_representation_specs(scope="definition")
         existing_rep_pairs = {(r.name, r.version) for r in reps_to_sync}
         for r in file_rep_specs:
             if (r.name, r.version) not in existing_rep_pairs:
@@ -721,11 +1010,10 @@ def import_embeddings_from_file(
             )
 
             db_rows: list[tuple[int, int, int, str, Sequence[float]]] = []
-            for (def_id, rep_name, _, embedded_text), vec in zip(
-                batch_records, validated_vectors
-            ):
+            for rec, vec in zip(batch_records, validated_vectors):
+                rep_name = str(rec["representation_name"])
                 rep_id = rep_ids[rep_name]
-                db_rows.append((def_id, model_id, rep_id, embedded_text, vec))
+                db_rows.append((int(rec["definition_id"]), model_id, rep_id, str(rec["embedded_text"]), vec))
                 rep_counts[rep_name] += 1
 
             with conn.transaction():
@@ -753,23 +1041,130 @@ def import_embeddings_from_file(
         representation_counts=dict(rep_counts),
         db_counts=db_counts,
         elapsed_seconds=round(time.perf_counter() - started, 3),
+        scope="definition",
     )
 
 
+def apply_migration(
+    migration_path: Path | str = DEFAULT_MIGRATION_PATH,
+    *,
+    dry_run: bool = False,
+    dsn: str | None = None,
+    env_file: Path | str | None = None,
+) -> dict[str, Any]:
+    """Apply an additive SQL migration atomically while verifying ``definition_embeddings``."""
+    sql_path = Path(migration_path)
+    if not sql_path.is_file():
+        raise FileNotFoundError(f"Migration file not found: {sql_path}")
+    sql_text = sql_path.read_text(encoding="utf-8")
+
+    with get_connection(dsn=dsn, env_file=env_file) as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM definition_embeddings;")
+                defs_before = int(cur.fetchone()[0])
+                if dry_run:
+                    return {
+                        "dry_run": True,
+                        "migration_path": str(sql_path),
+                        "definition_embeddings_before": defs_before,
+                    }
+                cur.execute(sql_text)
+                counts = fetch_table_counts(cur)
+                if counts["definition_embeddings"] != defs_before:
+                    raise RuntimeError(
+                        f"Unexpected definition_embeddings count change: {defs_before} -> "
+                        f"{counts['definition_embeddings']}"
+                    )
+                cur.execute(
+                    """
+                    SELECT tgname, tgrelid::regclass::text
+                    FROM pg_trigger
+                    WHERE NOT tgisinternal
+                      AND tgrelid::regclass::text IN ('definition_embeddings', 'patent_embeddings')
+                    ORDER BY tgrelid::regclass::text, tgname;
+                    """
+                )
+                triggers = [(str(r[0]), str(r[1])) for r in cur.fetchall()]
+    return {
+        "dry_run": False,
+        "migration_path": str(sql_path),
+        "definition_embeddings_before": defs_before,
+        "counts": counts,
+        "triggers": triggers,
+    }
+
+
+def verify_database(
+    *,
+    dsn: str | None = None,
+    env_file: Path | str | None = None,
+) -> dict[str, Any]:
+    """Verify table counts, patent representation scope, vector dimensions, and coverage."""
+    with get_connection(dsn=dsn, env_file=env_file) as conn:
+        with conn.cursor() as cur:
+            counts = fetch_table_counts(cur)
+            patent_coverage = fetch_patent_embedding_coverage(cur)
+            def_coverage = fetch_embedding_coverage(cur)
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM patent_embeddings pe
+                JOIN embedding_representations er ON er.id = pe.representation_id
+                WHERE er.scope <> 'patent';
+                """
+            )
+            bad_scope = int(cur.fetchone()[0])
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM patent_embeddings pe
+                JOIN embedding_models em ON em.id = pe.model_id
+                WHERE vector_dims(pe.embedding) <> em.dimensions;
+                """
+            )
+            bad_dims = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT id, name, version, scope FROM embedding_representations ORDER BY scope ASC, id ASC;"
+            )
+            reps = [
+                {"id": int(r[0]), "name": str(r[1]), "version": int(r[2]), "scope": str(r[3])}
+                for r in cur.fetchall()
+            ]
+    return {
+        "counts": counts,
+        "representations": reps,
+        "patent_embedding_coverage": patent_coverage,
+        "definition_embedding_pairs": len(def_coverage),
+        "bad_scope_count": bad_scope,
+        "bad_dim_count": bad_dims,
+    }
+
+
 def _print_export_summary(summary: ExportSummary) -> None:
-    print(f"Exported Texts ({summary.elapsed_seconds:.3f}s)")
+    print(f"Exported Texts [scope={summary.scope}] ({summary.elapsed_seconds:.3f}s)")
     print(f"  Output path:     {summary.output_path}")
+    if summary.runtime_zip_path:
+        print(f"  Colab runtime:   {summary.runtime_zip_path}")
     print(f"  Representations: {', '.join(summary.representations)}")
     print(f"  Exported rows:   {summary.exported_rows}")
+    if summary.missing_title_warnings:
+        print(f"  Missing titles:  {summary.missing_title_warnings}")
 
 
 def _print_import_summary(summary: ImportSummary) -> None:
-    print(f"Imported Embeddings [COMMITTED] ({summary.elapsed_seconds:.3f}s)")
+    print(f"Imported Embeddings [COMMITTED, scope={summary.scope}] ({summary.elapsed_seconds:.3f}s)")
     print(f"  Input path:    {summary.input_path}")
     print(
         f"  Model:         {summary.model_key} (id={summary.model_id}, dims={summary.dimensions})"
     )
-    print(f"  Imported rows: {summary.imported_rows}")
+    print(f"  Imported rows: {summary.imported_rows}" + (
+        f" (updated={summary.updated_rows}, skipped_unchanged={summary.skipped_unchanged})"
+        if summary.scope == "patent"
+        else ""
+    ))
+    if summary.id_remapped_warnings:
+        print(f"  ID remapped:   {summary.id_remapped_warnings} (matched by stable file_name)")
     for rep_name, count in summary.representation_counts.items():
         print(f"    {rep_name:24s} {count}")
     print("  Database table counts:")
@@ -779,7 +1174,13 @@ def _print_import_summary(summary: ImportSummary) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate, export, or import dense pgvector embeddings for element_definitions."
+        description="Unified embedding pipeline for element_definitions and patent_embeddings."
+    )
+    parser.add_argument(
+        "--scope",
+        choices=("definition", "patent"),
+        default="definition",
+        help="Target embedding scope (default: definition).",
     )
     parser.add_argument(
         "--model",
@@ -787,22 +1188,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Registered embedding model key (default: qwen3-embedding-0.6b for live runs; inferred from manifest on .zip import).",
     )
     parser.add_argument(
+        "--models",
+        nargs="+",
+        default=None,
+        help="Optional list of model keys for --generate-bundle (defaults to active patent models for --scope patent).",
+    )
+    parser.add_argument(
         "--representations",
         nargs="+",
-        default=list(DEFAULT_ACTIVE_REPRESENTATIONS),
-        help="Representation names to generate or export (default: name_definition full_context).",
+        default=None,
+        help="Representation names (defaults to name_definition full_context for definition, all_elements title_all_elements for patent).",
     )
     parser.add_argument(
         "--batch-size",
         type=int,
         default=None,
-        help="Batch size per embedding request or DB commit (default: 32 for live runs, 256 for import).",
+        help="Batch size per embedding request or DB commit.",
     )
     parser.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="Optional maximum number of definitions to embed or export per representation.",
+        help="Optional maximum number of records to embed or export per representation.",
+    )
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="Optional device override for HuggingFace models (e.g. cpu, cuda).",
     )
     parser.add_argument(
         "--overwrite",
@@ -812,29 +1224,58 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--sync-catalog",
         action="store_true",
-        help="Also register all 3 comparison models and all 5 representations.",
+        help="Also register comparison models and representations.",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Render and validate candidate texts without calling the embedder or writing to PostgreSQL.",
+        help="Validate without calling the embedder or writing to PostgreSQL.",
     )
     parser.add_argument(
         "--export-texts",
         type=Path,
         default=None,
-        help="Export rendered definition texts to a .jsonl or .jsonl.gz file and exit.",
+        help="Export rendered texts to a .jsonl or .jsonl.gz file and exit.",
+    )
+    parser.add_argument(
+        "--runtime-zip",
+        type=Path,
+        default=None,
+        help="Optional output path for patent_embed_runtime.zip alongside --export-texts.",
+    )
+    parser.add_argument(
+        "--generate-bundle",
+        type=Path,
+        default=None,
+        help="Encode an exported .jsonl[.gz] text file into a local .zip bundle using the shared Colab core.",
+    )
+    parser.add_argument(
+        "--output-bundle",
+        type=Path,
+        default=None,
+        help="Output .zip path (or output directory for multiple --models) for --generate-bundle.",
     )
     parser.add_argument(
         "--import-embeddings",
+        nargs="+",
         type=Path,
         default=None,
-        help="Import precomputed embeddings from a .zip bundle or .jsonl[.gz] file and exit.",
+        help="Import one or more precomputed .zip bundles, directories, or .jsonl[.gz] files and exit.",
+    )
+    parser.add_argument(
+        "--apply-migration",
+        action="store_true",
+        help="Apply deploy/postgres/migrations/001_add_patent_embeddings.sql atomically.",
+    )
+    parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Verify database counts, representation scopes, and vector dimensions.",
     )
     parser.add_argument(
         "--ollama-base-url",
         default=None,
-        help="Optional Ollama base URL override (default: OLLAMA_BASE_URL or http://127.0.0.1:11434).",
+        help="Optional Ollama base URL override.",
     )
     parser.add_argument(
         "--env-file",
@@ -844,38 +1285,101 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    if args.export_texts is not None and args.import_embeddings is not None:
-        parser.error("Use either --export-texts or --import-embeddings, not both.")
+    if args.apply_migration:
+        res = apply_migration(dry_run=args.dry_run, env_file=args.env_file)
+        if res["dry_run"]:
+            print(f"[DRY-RUN] Migration: {res['migration_path']} (definition_embeddings={res['definition_embeddings_before']})")
+        else:
+            print(f"[COMMITTED] Migration: {res['migration_path']}")
+            print(f"  definition_embeddings preserved: {res['definition_embeddings_before']} -> {res['counts']['definition_embeddings']}")
+            print(f"  patent_embeddings rows:          {res['counts']['patent_embeddings']}")
+            print(f"  active triggers:                 {res['triggers']}")
+        return 0
+
+    if args.verify:
+        report = verify_database(env_file=args.env_file)
+        print("Database Verification Report")
+        for tbl, cnt in report["counts"].items():
+            print(f"  {tbl:28s} {cnt}")
+        print("  Patent representations:")
+        for r in report["representations"]:
+            if r["scope"] == "patent":
+                print(f"    id={r['id']} {r['name']} v{r['version']} (scope={r['scope']})")
+        print(f"  Scope violations:     {report['bad_scope_count']}")
+        print(f"  Dimension violations: {report['bad_dim_count']}")
+        print(f"  Patent coverage entries ({len(report['patent_embedding_coverage'])}):")
+        for c in report["patent_embedding_coverage"]:
+            print(
+                f"    model_id={c['model_id']} ({c['model_name']} {c['quantization']} {c['expected_dimensions']}d) "
+                f"| rep={c['representation_name']} v{c['representation_version']} "
+                f"| count={c['vector_count']} | dims=[{c['min_dims']}, {c['max_dims']}]"
+            )
+        return 0
 
     if args.export_texts is not None:
         export_summary = export_texts_for_embedding(
             args.export_texts,
             representation_names=args.representations,
+            scope=args.scope,
+            runtime_zip_path=args.runtime_zip,
             limit=args.limit,
             env_file=args.env_file,
         )
         _print_export_summary(export_summary)
         return 0
 
-    if args.import_embeddings is not None:
-        import_summary = import_embeddings_from_file(
-            args.import_embeddings,
-            model_key=args.model,
-            batch_size=args.batch_size or 256,
-            sync_catalog=args.sync_catalog,
-            env_file=args.env_file,
+    if args.generate_bundle is not None:
+        target_models = (
+            list(args.models)
+            if args.models
+            else ([args.model] if args.model else list(DEFAULT_PATENT_MODEL_KEYS if args.scope == "patent" else ("qwen3-embedding-0.6b",)))
         )
-        _print_import_summary(import_summary)
+        if len(target_models) == 1 and args.output_bundle is not None and args.output_bundle.suffix.lower() == ".zip":
+            encode_exported_texts_to_bundle(
+                args.generate_bundle,
+                model_key=target_models[0],
+                output_zip=args.output_bundle,
+                device=args.device,
+                batch_size=args.batch_size,
+                base_url=args.ollama_base_url,
+            )
+        else:
+            out_dir = args.output_bundle or args.generate_bundle.parent
+            suffix = "patent_embeddings" if args.scope == "patent" else "embeddings"
+            for mk in target_models:
+                encode_exported_texts_to_bundle(
+                    args.generate_bundle,
+                    model_key=mk,
+                    output_zip=out_dir / f"{mk}_{suffix}.zip",
+                    device=args.device,
+                    batch_size=args.batch_size,
+                    base_url=args.ollama_base_url,
+                )
+        return 0
+
+    if args.import_embeddings is not None:
+        for path in args.import_embeddings:
+            import_summary = import_embeddings_from_file(
+                path,
+                model_key=args.model,
+                scope=args.scope if args.scope == "patent" else None,
+                batch_size=args.batch_size or 256,
+                sync_catalog=args.sync_catalog,
+                env_file=args.env_file,
+            )
+            _print_import_summary(import_summary)
         return 0
 
     summary = run_embedding_generation(
         model_key=args.model or "qwen3-embedding-0.6b",
         representation_names=args.representations,
+        scope=args.scope,
         batch_size=args.batch_size or 32,
         limit=args.limit,
         overwrite=args.overwrite,
         sync_catalog=args.sync_catalog,
         dry_run=args.dry_run,
+        device=args.device,
         env_file=args.env_file,
         ollama_base_url=args.ollama_base_url,
     )

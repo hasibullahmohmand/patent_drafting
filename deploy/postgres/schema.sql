@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS embedding_representations (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name TEXT NOT NULL,
     version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
+    scope TEXT NOT NULL DEFAULT 'definition'
+        CONSTRAINT chk_embedding_representations_scope
+        CHECK (scope IN ('definition', 'patent')),
     description TEXT,
     template TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -160,3 +163,67 @@ CREATE TRIGGER trg_validate_embedding_dimensions
     ON definition_embeddings
     FOR EACH ROW
     EXECUTE FUNCTION validate_embedding_dimensions();
+
+-- 8. Patent-level dense vectors (untyped VECTOR for Exact KNN across models)
+CREATE TABLE IF NOT EXISTS patent_embeddings (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    patent_id BIGINT NOT NULL
+        REFERENCES patents(id) ON DELETE CASCADE,
+    model_id BIGINT NOT NULL
+        REFERENCES embedding_models(id) ON DELETE RESTRICT,
+    representation_id BIGINT NOT NULL
+        REFERENCES embedding_representations(id) ON DELETE RESTRICT,
+    embedded_text TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    embedding VECTOR NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (patent_id, model_id, representation_id)
+);
+
+-- Supports Exact KNN filtering by (model_id, representation_id)
+CREATE INDEX IF NOT EXISTS idx_patent_embeddings_model_rep
+    ON patent_embeddings (model_id, representation_id);
+
+DROP TRIGGER IF EXISTS trg_validate_patent_embedding_dimensions ON patent_embeddings;
+
+CREATE TRIGGER trg_validate_patent_embedding_dimensions
+    BEFORE INSERT OR UPDATE OF model_id, embedding
+    ON patent_embeddings
+    FOR EACH ROW
+    EXECUTE FUNCTION validate_embedding_dimensions();
+
+-- Enforce that patent_embeddings only references scope='patent' representations
+CREATE OR REPLACE FUNCTION validate_patent_embedding_scope()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    rep_scope TEXT;
+BEGIN
+    SELECT scope
+    INTO rep_scope
+    FROM embedding_representations
+    WHERE id = NEW.representation_id;
+
+    IF rep_scope IS NULL THEN
+        RAISE EXCEPTION 'Unknown representation_id: %', NEW.representation_id;
+    END IF;
+
+    IF rep_scope <> 'patent' THEN
+        RAISE EXCEPTION
+            'Representation scope mismatch for representation_id %: expected ''patent'', got ''%''',
+            NEW.representation_id, rep_scope;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_validate_patent_embedding_scope ON patent_embeddings;
+
+CREATE TRIGGER trg_validate_patent_embedding_scope
+    BEFORE INSERT OR UPDATE OF representation_id
+    ON patent_embeddings
+    FOR EACH ROW
+    EXECUTE FUNCTION validate_patent_embedding_scope();

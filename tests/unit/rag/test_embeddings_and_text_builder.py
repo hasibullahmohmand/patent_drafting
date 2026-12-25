@@ -82,7 +82,7 @@ class _FakeEmbeddingCursor:
     def __init__(self, records: Sequence[DefinitionRecord]) -> None:
         self.records = list(records)
         self.models: dict[tuple[str, str, str, int, str], tuple[int, str]] = {}
-        self.representations: dict[tuple[str, int], tuple[int, str, str]] = {}
+        self.representations: dict[tuple[str, int], tuple[int, str, str, str]] = {}
         self.embeddings: dict[tuple[int, int, int], tuple[str, str]] = {}
         self._next_ids = {"models": 1, "reps": 1}
         self._rows: list[tuple[Any, ...]] = []
@@ -109,15 +109,27 @@ class _FakeEmbeddingCursor:
             self._rows = [(mid,)]
             return
 
+        if normalized.startswith("SELECT id, scope, template FROM embedding_representations"):
+            name, version = params
+            key = (str(name), int(version))
+            if key in self.representations:
+                rid, scope, _desc, template = self.representations[key]
+                self._rows = [(rid, scope, template)]
+            return
+
         if normalized.startswith("INSERT INTO embedding_representations"):
-            name, version, desc, template = params
+            if len(params) == 5:
+                name, version, scope, desc, template = params
+            else:
+                name, version, desc, template = params
+                scope = "definition"
             key = (str(name), int(version))
             if key not in self.representations:
                 rid = self._next_ids["reps"]
                 self._next_ids["reps"] += 1
             else:
                 rid = self.representations[key][0]
-            self.representations[key] = (rid, str(desc), str(template))
+            self.representations[key] = (rid, str(scope), str(desc), str(template))
             self._rows = [(rid,)]
             return
 
@@ -198,6 +210,7 @@ class _FakeEmbeddingCursor:
                     "embedding_models": len(self.models),
                     "embedding_representations": len(self.representations),
                     "definition_embeddings": len(self.embeddings),
+                    "patent_embeddings": 0,
                 }
                 self._rows = [(count_map[tbl],)]
                 return

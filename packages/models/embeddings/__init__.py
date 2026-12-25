@@ -17,8 +17,10 @@ from packages.models.embeddings.embeddinggemma import (
 )
 from packages.models.embeddings.factory import (
     DEFAULT_COMPARISON_MODEL_KEYS,
+    DEFAULT_PATENT_MODEL_KEYS,
     MODEL_REGISTRY,
     create_embedder,
+    find_model_spec_by_identity,
     get_model_spec,
     list_model_specs,
 )
@@ -28,6 +30,7 @@ from packages.models.embeddings.patentsberta import (
     PatentSBERTaEmbedder,
 )
 from packages.models.embeddings.qwen import (
+    DEFAULT_QWEN_PATENT_QUERY_INSTRUCTION,
     DEFAULT_QWEN_QUERY_INSTRUCTION,
     QWEN3_EMBEDDING_0_6B_HF,
     QWEN3_EMBEDDING_0_6B_HF_FP16,
@@ -39,6 +42,8 @@ from packages.models.embeddings.qwen import (
 __all__ = [
     "BaseEmbedder",
     "DEFAULT_COMPARISON_MODEL_KEYS",
+    "DEFAULT_PATENT_MODEL_KEYS",
+    "DEFAULT_QWEN_PATENT_QUERY_INSTRUCTION",
     "DEFAULT_QWEN_QUERY_INSTRUCTION",
     "EMBEDDINGGEMMA_2_HF",
     "EMBEDDINGGEMMA_2_HF_FP32",
@@ -58,6 +63,7 @@ __all__ = [
     "Qwen3SentenceTransformersEmbedder",
     "SentenceTransformersEmbedder",
     "create_embedder",
+    "find_model_spec_by_identity",
     "get_model_spec",
     "l2_normalize",
     "list_model_specs",

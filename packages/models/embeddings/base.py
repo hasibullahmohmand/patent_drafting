@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import gc
 import json
 import math
 import os
@@ -92,6 +93,15 @@ class BaseEmbedder(ABC):
         """Apply model-specific query formatting (default: raw query)."""
         del instruction
         return query
+
+    def count_tokens(self, text: str) -> int | None:
+        """Return exact tokenizer token count when supported by the runtime."""
+        del text
+        return None
+
+    def unload(self) -> None:
+        """Release model and accelerator memory when supported by the runtime."""
+        return None
 
     @abstractmethod
     def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
@@ -231,10 +241,12 @@ class SentenceTransformersEmbedder(BaseEmbedder):
         *,
         device: str | None = None,
         config_kwargs: dict[str, Any] | None = None,
+        token: str | None = None,
     ) -> None:
         super().__init__(spec)
         self.device = device
         self.config_kwargs = config_kwargs
+        self.token = token
         self._model: Any | None = None
 
     def _load_model(self) -> Any:
@@ -252,6 +264,16 @@ class SentenceTransformersEmbedder(BaseEmbedder):
             ) from exc
 
         resolved_device = self.device or ("cuda" if torch.cuda.is_available() else "cpu")
+        if (
+            resolved_device.startswith("cuda")
+            and self.spec.quantization == "bf16"
+            and not torch.cuda.is_bf16_supported()
+        ):
+            raise RuntimeError(
+                f"Model {self.spec.key!r} requires bf16, which is not natively supported on "
+                "this CUDA device. Use an L4/A100 GPU, CPU, or an fp16/fp32 model variant."
+            )
+
         dtype_map = {
             "bf16": torch.bfloat16,
             "fp16": torch.float16,
@@ -266,9 +288,34 @@ class SentenceTransformersEmbedder(BaseEmbedder):
             kwargs["model_kwargs"] = model_kwargs
         if self.config_kwargs is not None:
             kwargs["config_kwargs"] = self.config_kwargs
+        if self.token:
+            kwargs["token"] = self.token
 
         self._model = SentenceTransformer(self.spec.model_id, **kwargs)
         return self._model
+
+    def count_tokens(self, text: str) -> int | None:
+        model = self._load_model()
+        tokenizer = getattr(model, "tokenizer", None)
+        if tokenizer is None:
+            return None
+        try:
+            encoded = tokenizer.encode(text, add_special_tokens=True, truncation=False)
+            return len(encoded)
+        except Exception:
+            return None
+
+    def unload(self) -> None:
+        if self._model is not None:
+            del self._model
+            self._model = None
+        gc.collect()
+        try:
+            import torch  # type: ignore[import-not-found]
+        except ImportError:
+            return
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     def _embed_batch(self, texts: Sequence[str]) -> list[list[float]]:
         model = self._load_model()

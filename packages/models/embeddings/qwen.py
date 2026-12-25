@@ -13,6 +13,11 @@ DEFAULT_QWEN_QUERY_INSTRUCTION = (
     "corporate patent element definitions"
 )
 
+DEFAULT_QWEN_PATENT_QUERY_INSTRUCTION = (
+    "Given a patent title and technical element list in Turkish, retrieve "
+    "historical patents with a similar technical context"
+)
+
 QWEN3_EMBEDDING_0_6B_OLLAMA = EmbeddingModelSpec(
     key="qwen3-embedding-0.6b",
     name="Qwen3-Embedding-0.6B",

@@ -92,13 +92,14 @@ class EmbeddingGemmaSentenceTransformersEmbedder(SentenceTransformersEmbedder):
         *,
         device: str | None = None,
         config_kwargs: dict[str, Any] | None = None,
+        token: str | None = None,
     ) -> None:
         resolved_config = (
             {"vision_config": None, "audio_config": None}
             if config_kwargs is None
             else config_kwargs
         )
-        super().__init__(spec, device=device, config_kwargs=resolved_config)
+        super().__init__(spec, device=device, config_kwargs=resolved_config, token=token)
 
     def format_document(self, text: str) -> str:
         return _format_gemma_document(text)

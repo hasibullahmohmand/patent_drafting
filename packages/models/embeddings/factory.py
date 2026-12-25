@@ -43,6 +43,13 @@ DEFAULT_COMPARISON_MODEL_KEYS: tuple[str, ...] = (
     "patentsberta",
 )
 
+# Active HuggingFace models backing all existing definition_embeddings (Variant A).
+DEFAULT_PATENT_MODEL_KEYS: tuple[str, ...] = (
+    "qwen3-embedding-0.6b-hf-fp16",
+    "patentsberta-fp16",
+    "embeddinggemma-2-hf-fp32",
+)
+
 
 def get_model_spec(model_key: str) -> EmbeddingModelSpec:
     """Return the registered ``EmbeddingModelSpec`` for ``model_key``."""
@@ -52,6 +59,29 @@ def get_model_spec(model_key: str) -> EmbeddingModelSpec:
             f"Unknown embedding model key {model_key!r}. Available keys: {available}"
         )
     return MODEL_REGISTRY[model_key]
+
+
+def find_model_spec_by_identity(
+    *,
+    name: str,
+    version: str,
+    quantization: str,
+    dimensions: int,
+    runtime: str,
+) -> EmbeddingModelSpec | None:
+    """Resolve a registered ``EmbeddingModelSpec`` matching a DB ``embedding_models`` row."""
+    target = (str(name), str(version), str(quantization), int(dimensions), str(runtime))
+    for spec in MODEL_REGISTRY.values():
+        candidate = (
+            spec.name,
+            spec.version,
+            spec.quantization,
+            spec.dimensions,
+            spec.runtime,
+        )
+        if candidate == target:
+            return spec
+    return None
 
 
 def list_model_specs(*, comparison_only: bool = False) -> list[EmbeddingModelSpec]:
@@ -67,6 +97,7 @@ def create_embedder(
     base_url: str | None = None,
     device: str | None = None,
     timeout_seconds: float = 120.0,
+    token: str | None = None,
 ) -> BaseEmbedder:
     """Instantiate the concrete embedder for a registered ``model_key``."""
     spec = get_model_spec(model_key)
@@ -74,14 +105,14 @@ def create_embedder(
     if model_key == "qwen3-embedding-0.6b":
         return Qwen3OllamaEmbedder(spec, base_url=base_url, timeout_seconds=timeout_seconds)
     if model_key in {"qwen3-embedding-0.6b-hf", "qwen3-embedding-0.6b-hf-fp16"}:
-        return Qwen3SentenceTransformersEmbedder(spec, device=device)
+        return Qwen3SentenceTransformersEmbedder(spec, device=device, token=token)
     if model_key == "embeddinggemma-2":
         return EmbeddingGemmaOllamaEmbedder(
             spec, base_url=base_url, timeout_seconds=timeout_seconds
         )
     if model_key in {"embeddinggemma-2-hf", "embeddinggemma-2-hf-fp32"}:
-        return EmbeddingGemmaSentenceTransformersEmbedder(spec, device=device)
+        return EmbeddingGemmaSentenceTransformersEmbedder(spec, device=device, token=token)
     if model_key in {"patentsberta", "patentsberta-fp16"}:
-        return PatentSBERTaEmbedder(spec, device=device)
+        return PatentSBERTaEmbedder(spec, device=device, token=token)
 
     raise KeyError(f"No embedder factory mapping defined for {model_key!r}")
