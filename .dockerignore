@@ -1,0 +1,4 @@
+# Local datasets (raw, processed, real-data reports) must never enter build contexts
+data/
+**/data/raw/
+**/data/processed/

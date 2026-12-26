@@ -78,3 +78,6 @@ logs/
 # Docker local overrides
 compose.override.yaml
 docker-compose.override.yaml
+
+# Local datasets (raw, processed, real-data reports) — never commit
+/data/
