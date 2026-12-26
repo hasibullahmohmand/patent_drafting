@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Literal, TypedDict
 import unicodedata
 
@@ -52,12 +53,24 @@ def _document_intake(state: UnsurWorkflowState) -> dict[str, Any]:
         raise ValueError("source_documents must contain at least one document.")
 
     seen_ids: set[str] = set()
+    seen_image_ids: set[str] = set()
     normalized_documents: list[dict[str, Any]] = []
     for raw_doc in raw_documents:
         doc = SourceDocument.model_validate(raw_doc)
         if doc.document_id in seen_ids:
             raise ValueError(f"Duplicate document_id in source_documents: {doc.document_id!r}")
         seen_ids.add(doc.document_id)
+
+        for img in doc.images:
+            if img.image_id in seen_image_ids:
+                raise ValueError(
+                    f"Duplicate image_id across source_documents: {img.image_id!r}"
+                )
+            seen_image_ids.add(img.image_id)
+            if not Path(img.local_path).is_file():
+                raise FileNotFoundError(
+                    f"Source image file not found for {img.image_id!r}: {img.local_path}"
+                )
 
         normalized_text = _normalize_document_text(doc.text)
         normalized_doc = doc.model_copy(update={"text": normalized_text})

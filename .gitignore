@@ -93,5 +93,7 @@ data/processed/checkpoints/
 data/processed/*.npy
 data/processed/*.npz
 data/processed/*.f32
-data/evaluation/*.xlsx
+data/evaluation/*
+!data/evaluation/.gitkeep
+evaluations/
 packages/rag/*.xlsx

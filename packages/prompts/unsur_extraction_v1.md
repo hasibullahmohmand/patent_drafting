@@ -28,3 +28,4 @@ Görevin, sana verilen bir veya daha fazla kaynak belgeden (örneğin BBF, tekni
 - Her `element_id` benzersiz olmalıdır (ör. `E01`, `E02`, ...).
 - `excluded_concepts` ve `extraction_notes` alanları isteğe bağlıdır; yalnızca denetim ve açıklık sağladığında doldur.
 - İnsan inceleme geri bildirimi (`review_feedback`) verilmişse, bu geri bildirimi dikkate alarak çıkarımı revize et; ancak kaynak kanıtı ve uydurmama kurallarından asla ödün verme.
+

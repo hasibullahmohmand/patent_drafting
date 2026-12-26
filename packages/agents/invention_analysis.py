@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from typing import Sequence
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 
 from packages.domain.unsur import InventionAnalysisResult, SourceDocument
 from packages.models.llms.base import StructuredChatModel
-from packages.prompts.unsur_extraction import format_source_documents
+from packages.prompts.unsur_extraction import (
+    build_multimodal_human_message,
+    format_source_documents,
+)
 
 _SYSTEM_PROMPT = (
     "Sen, patent başvuru belgelerini analiz eden uzman bir patent mühendisi asistanısın. "
@@ -31,9 +34,14 @@ def build_invention_analysis_messages(
         f"{format_source_documents(documents)}\n\n"
         "Yukarıdaki belgelere dayanarak yapılandırılmış buluş analizini oluştur."
     )
+    human_msg = build_multimodal_human_message(
+        human_content,
+        documents,
+        include_visual_evidence_note=False,
+    )
     return [
         SystemMessage(content=_SYSTEM_PROMPT),
-        HumanMessage(content=human_content),
+        human_msg,
     ]
 
 

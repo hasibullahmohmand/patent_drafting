@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
@@ -18,7 +19,24 @@ _PROMPT_REGISTRY: dict[str, tuple[str, str]] = {
         "unsur_extraction_v1.md",
         "Initial Turkish Unsur extraction prompt encoding the 11 core principles.",
     ),
+    "v2": (
+        "unsur_extraction_v2.md",
+        "Refined Turkish Unsur extraction prompt incorporating Phase 2.2/2.3 empirical findings.",
+    ),
 }
+
+_VISUAL_EVIDENCE_FORMAT_NOTE = (
+    "## Görsel Kanıt Şema Biçimi (Yalnızca Biçimlendirme)\n"
+    "Aşağıda kaynak belgelere ait orijinal teknik görseller de verilmiştir. "
+    "Kanıt kayıtlarını şu şema alanlarıyla doldur:\n"
+    "- Yalnızca metin kanıtı: `evidence_modality='text'`, `quote` zorunlu "
+    "(`image_id=null`, `visual_observation=null`).\n"
+    "- Yalnızca görsel kanıtı: `evidence_modality='visual'`, `image_id` ve "
+    "`visual_observation` zorunlu (`quote=null`; metin alıntısı uydurma).\n"
+    "- Hem metin hem görsel kanıtı: `evidence_modality='combined'`, `quote`, "
+    "`image_id` ve `visual_observation` zorunlu.\n"
+    "Her `image_id`, ilgili görsel başlığındaki kimlikle birebir eşleşmelidir."
+)
 
 
 @dataclass(frozen=True)
@@ -70,10 +88,64 @@ def format_source_documents(documents: Sequence[SourceDocument]) -> str:
         ]
         if doc.title:
             lines.append(f"- title: {doc.title}")
+        if doc.images:
+            img_list = ", ".join(img.image_id for img in doc.images)
+            lines.append(f"- attached_images: {img_list}")
         lines.append("Metin:")
         lines.append(doc.text)
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
+
+
+def build_multimodal_human_message(
+    text_content: str,
+    documents: Sequence[SourceDocument],
+    *,
+    image_detail: str = "high",
+    include_visual_evidence_note: bool = False,
+) -> HumanMessage:
+    """Build a plain text or multimodal ``HumanMessage`` with lazy image loading.
+
+    When no document carries images, returns a plain string ``HumanMessage``
+    identical to the Phase 2.2 text-only baseline.
+    """
+    has_images = any(bool(doc.images) for doc in documents)
+    if not has_images:
+        return HumanMessage(content=text_content)
+
+    combined_text = (
+        f"{text_content}\n\n{_VISUAL_EVIDENCE_FORMAT_NOTE}"
+        if include_visual_evidence_note
+        else text_content
+    )
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": combined_text}]
+
+    for doc in documents:
+        for img in doc.images:
+            img_path = Path(img.local_path)
+            if not img_path.is_file():
+                raise FileNotFoundError(
+                    f"Source image file not found for {img.image_id!r}: {img_path}"
+                )
+            b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+            caption = (
+                f"[GÖRSEL {img.image_id} | document_id={img.document_id} | "
+                f"document_type={doc.document_type} | source_location={img.source_location}"
+                + (f" | figure_label={img.figure_label}" if img.figure_label else "")
+                + "]"
+            )
+            blocks.append({"type": "text", "text": caption})
+            blocks.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{img.mime_type};base64,{b64}",
+                        "detail": image_detail,
+                    },
+                }
+            )
+
+    return HumanMessage(content=blocks)  # type: ignore[arg-type]
 
 
 def build_unsur_extraction_messages(
@@ -121,7 +193,12 @@ def build_unsur_extraction_messages(
     sections.append(
         "Yukarıdaki kaynak belgelere dayanarak yapılandırılmış Unsur çıkarımını oluştur."
     )
+    human_msg = build_multimodal_human_message(
+        "\n\n".join(sections),
+        documents,
+        include_visual_evidence_note=True,
+    )
     return [
         SystemMessage(content=spec.system_prompt),
-        HumanMessage(content="\n\n".join(sections)),
+        human_msg,
     ]
