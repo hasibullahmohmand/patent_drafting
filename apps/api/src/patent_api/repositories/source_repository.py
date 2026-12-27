@@ -30,6 +30,12 @@ from packages.ingestion.hashing import (
     deserialize_cells,
     serialize_cells,
 )
+from packages.ingestion.models import NormalizedSourceRow
+from packages.ingestion.normalization import (
+    NORMALIZATION_VERSION,
+    calculate_normalized_content_hash,
+    normalize_search_key,
+)
 
 
 class PostgresSourceRepository:
@@ -650,4 +656,366 @@ class PostgresSourceRepository:
             self._map_quality_issue(record)
             for record in records
         )
+
+    @staticmethod
+    def _map_normalized_row(record) -> NormalizedSourceRow:
+        data = dict(record)
+
+        data.pop("created_at", None)
+
+        data["exclusion_reasons"] = tuple(
+            data["exclusion_reasons"]
+        )
+
+        return NormalizedSourceRow.model_validate(
+            data,
+            strict=False,
+        )
+
+    def _validate_normalized_rows(
+        self,
+        import_id: int,
+        rows: tuple[NormalizedSourceRow, ...],
+    ) -> None:
+        source = self.get_import(import_id)
+
+        if source is None:
+            raise SourceDataIntegrityError(
+                "Source import does not exist."
+            )
+
+        identities = set()
+        required_ids: set[int] = set()
+
+        for row in rows:
+            if row.id is not None:
+                raise SourceDataIntegrityError(
+                    "Normalized row is already persisted."
+                )
+
+            if row.dataset_type != source.dataset_type:
+                raise SourceDataIntegrityError(
+                    "Normalized row dataset type mismatch."
+                )
+
+            if row.normalization_version != NORMALIZATION_VERSION:
+                raise SourceDataIntegrityError(
+                    "Unsupported normalization version."
+                )
+
+            identity = (
+                row.source_row_id,
+                row.normalization_version,
+                row.quality_rule_version,
+            )
+
+            if identity in identities:
+                raise SourceDataIntegrityError(
+                    "Duplicate normalized row identity."
+                )
+
+            identities.add(identity)
+            required_ids.add(row.source_row_id)
+
+            if row.duplicate_of_source_row_id is not None:
+                required_ids.add(
+                    row.duplicate_of_source_row_id
+                )
+
+            if (
+                normalize_search_key(row.element_name)
+                != row.element_name_key
+            ):
+                raise SourceDataIntegrityError(
+                    "Invalid element name search key."
+                )
+
+            if (
+                normalize_search_key(row.patent_title)
+                != row.patent_title_key
+            ):
+                raise SourceDataIntegrityError(
+                    "Invalid patent title search key."
+                )
+
+            if not row.is_excluded:
+                if (
+                    row.element_name is None
+                    or row.definition is None
+                ):
+                    raise SourceDataIntegrityError(
+                        "Required normalized content is missing."
+                    )
+
+                expected_hash = calculate_normalized_content_hash(
+                    element_name=row.element_name,
+                    definition=row.definition,
+                    reference=row.reference,
+                    patent_title=row.patent_title,
+                    source_file_name=row.source_file_name,
+                )
+
+                if row.content_hash != expected_hash:
+                    raise SourceDataIntegrityError(
+                        "Normalized content hash mismatch."
+                    )
+
+        if not required_ids:
+            return
+
+        records = self._connection.execute(
+            """
+            SELECT
+                id,
+                import_id,
+                row_hash,
+                sheet_name,
+                excel_row_number
+            FROM public.source_rows
+            WHERE id = ANY(%s::bigint[])
+            """,
+            (sorted(required_ids),),
+        ).fetchall()
+
+        records_by_id = {
+            record["id"]: record
+            for record in records
+        }
+
+        if set(records_by_id) != required_ids:
+            raise SourceDataIntegrityError(
+                "Normalized row references an unknown source row."
+            )
+
+        if any(
+            record["import_id"] != import_id
+            for record in records
+        ):
+            raise SourceDataIntegrityError(
+                "Normalized row references another import."
+            )
+
+        for row in rows:
+            if row.duplicate_of_source_row_id is None:
+                continue
+
+            current = records_by_id[row.source_row_id]
+
+            original = records_by_id[
+                row.duplicate_of_source_row_id
+            ]
+
+            if current["row_hash"] != original["row_hash"]:
+                raise SourceDataIntegrityError(
+                    "Duplicate source row hash mismatch."
+                )
+
+            current_location = (
+                current["sheet_name"],
+                current["excel_row_number"],
+            )
+
+            original_location = (
+                original["sheet_name"],
+                original["excel_row_number"],
+            )
+
+            if original_location >= current_location:
+                raise SourceDataIntegrityError(
+                    "Duplicate must reference an earlier row."
+                )
+
+    def insert_normalized_rows(
+        self,
+        import_id: int,
+        rows: tuple[NormalizedSourceRow, ...],
+    ) -> int:
+        self._validate_normalized_rows(
+            import_id,
+            rows,
+        )
+
+        inserted = 0
+
+        for row in rows:
+            record = self._connection.execute(
+                """
+                INSERT INTO public.normalized_source_rows (
+                    source_row_id,
+                    dataset_type,
+                    normalization_version,
+                    quality_rule_version,
+                    reference,
+                    element_name,
+                    element_name_key,
+                    definition,
+                    patent_title,
+                    patent_title_key,
+                    source_file_name,
+                    position_text,
+                    context_elements_text,
+                    common_general_knowledge,
+                    case_specific_definition,
+                    status,
+                    exclusion_reasons,
+                    duplicate_of_source_row_id,
+                    content_hash
+                )
+                VALUES (
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s
+                )
+                ON CONFLICT (
+                    source_row_id,
+                    normalization_version,
+                    quality_rule_version
+                )
+                DO NOTHING
+                RETURNING id
+                """,
+                (
+                    row.source_row_id,
+                    row.dataset_type.value,
+                    row.normalization_version,
+                    row.quality_rule_version,
+                    row.reference,
+                    row.element_name,
+                    row.element_name_key,
+                    row.definition,
+                    row.patent_title,
+                    row.patent_title_key,
+                    row.source_file_name,
+                    row.position_text,
+                    row.context_elements_text,
+                    row.common_general_knowledge,
+                    row.case_specific_definition,
+                    row.status.value,
+                    [
+                        reason.value
+                        for reason in row.exclusion_reasons
+                    ],
+                    row.duplicate_of_source_row_id,
+                    row.content_hash,
+                ),
+            ).fetchone()
+
+            if record is not None:
+                inserted += 1
+                continue
+
+            existing = self._connection.execute(
+                """
+                SELECT *
+                FROM public.normalized_source_rows
+                WHERE source_row_id = %s
+                  AND normalization_version = %s
+                  AND quality_rule_version = %s
+                """,
+                (
+                    row.source_row_id,
+                    row.normalization_version,
+                    row.quality_rule_version,
+                ),
+            ).fetchone()
+
+            if existing is None:
+                raise SourceDataIntegrityError(
+                    "Existing normalized row could not be read."
+                )
+
+            stored = self._map_normalized_row(existing)
+
+            if (
+                stored.model_dump(exclude={"id"})
+                != row.model_dump(exclude={"id"})
+            ):
+                raise SourceDataIntegrityError(
+                    "Normalized content changed without "
+                    "a processing version update."
+                )
+
+        return inserted
+
+    def list_normalized_rows(
+        self,
+        import_id: int,
+        *,
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        after_id: int = 0,
+        limit: int = 1000,
+    ) -> tuple[NormalizedSourceRow, ...]:
+        if import_id < 1:
+            raise ValueError("Import ID must be positive.")
+
+        if after_id < 0:
+            raise ValueError("Cursor cannot be negative.")
+
+        if not 1 <= limit <= 10000:
+            raise ValueError(
+                "Limit must be between 1 and 10000."
+            )
+
+        records = self._connection.execute(
+            """
+            SELECT n.*
+            FROM public.normalized_source_rows n
+            JOIN public.source_rows r
+                ON r.id = n.source_row_id
+            WHERE r.import_id = %s
+              AND n.normalization_version = %s
+              AND n.quality_rule_version = %s
+              AND n.id > %s
+            ORDER BY n.id
+            LIMIT %s
+            """,
+            (
+                import_id,
+                normalization_version,
+                quality_rule_version,
+                after_id,
+                limit,
+            ),
+        ).fetchall()
+
+        return tuple(
+            self._map_normalized_row(record)
+            for record in records
+        )
+
+    def count_normalized_rows(
+        self,
+        import_id: int,
+        *,
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+    ) -> int:
+        if import_id < 1:
+            raise ValueError("Import ID must be positive.")
+
+        record = self._connection.execute(
+            """
+            SELECT COUNT(*) AS row_count
+            FROM public.normalized_source_rows n
+            JOIN public.source_rows r
+                ON r.id = n.source_row_id
+            WHERE r.import_id = %s
+              AND n.normalization_version = %s
+              AND n.quality_rule_version = %s
+            """,
+            (
+                import_id,
+                normalization_version,
+                quality_rule_version,
+            ),
+        ).fetchone()
+
+        if record is None:
+            raise SourceDataIntegrityError(
+                "Normalized row count could not be read."
+            )
+
+        return record["row_count"]
 

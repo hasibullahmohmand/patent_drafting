@@ -123,3 +123,17 @@ class DataQualitySeverity(StrEnum):
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
+
+
+class NormalizationStatus(StrEnum):
+    ELIGIBLE = "eligible"
+    EXCLUDED = "excluded"
+    AUXILIARY_ONLY = "auxiliary_only"
+
+
+class NormalizationExclusionReason(StrEnum):
+    EMPTY_ROW = "empty_row"
+    MISSING_ELEMENT_NAME = "missing_element_name"
+    MISSING_DEFINITION = "missing_definition"
+    INVALID_FIELD_TYPE = "invalid_field_type"
+    QUALITY_ERROR = "quality_error"

@@ -11,6 +11,7 @@ from packages.domain.raw_sources import (
     SourceImportAttempt,
     SourceRow,
 )
+from packages.ingestion.models import NormalizedSourceRow
 
 
 class SourceRepository(Protocol):
@@ -93,6 +94,33 @@ class SourceRepository(Protocol):
         rule_version: str = "1",
     ) -> tuple[DataQualityIssue, ...]:
         """Return quality issues for a source import."""
+        ...
+
+    def insert_normalized_rows(
+        self,
+        import_id: int,
+        rows: tuple[NormalizedSourceRow, ...],
+    ) -> int:
+        ...
+
+    def list_normalized_rows(
+        self,
+        import_id: int,
+        *,
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        after_id: int = 0,
+        limit: int = 1000,
+    ) -> tuple[NormalizedSourceRow, ...]:
+        ...
+
+    def count_normalized_rows(
+        self,
+        import_id: int,
+        *,
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+    ) -> int:
         ...
 
 
