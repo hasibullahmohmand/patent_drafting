@@ -5,6 +5,11 @@ from types import TracebackType
 from typing import Protocol, Self
 from uuid import UUID
 
+from packages.domain.corporate import (
+    CorporateContextTerm,
+    CorporateDefinition,
+    CorporatePatentContext,
+)
 from packages.domain.raw_sources import (
     DataQualityIssue,
     SourceImport,
@@ -124,11 +129,69 @@ class SourceRepository(Protocol):
         ...
 
 
+class CorporateKnowledgeRepository(Protocol):
+    """Persistence contract for corporate knowledge."""
+
+    def create_context(
+        self,
+        context: CorporatePatentContext,
+    ) -> tuple[CorporatePatentContext, bool]:
+        ...
+
+    def get_context(
+        self,
+        context_id: int,
+    ) -> CorporatePatentContext | None:
+        ...
+
+    def list_contexts(
+        self,
+        source_import_id: int,
+        *,
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        context_version: str = "1",
+    ) -> tuple[CorporatePatentContext, ...]:
+        ...
+
+    def insert_definitions(
+        self,
+        context_id: int,
+        definitions: tuple[CorporateDefinition, ...],
+    ) -> int:
+        ...
+
+    def list_definitions(
+        self,
+        context_id: int,
+    ) -> tuple[CorporateDefinition, ...]:
+        ...
+
+    def insert_context_terms(
+        self,
+        context_id: int,
+        terms: tuple[CorporateContextTerm, ...],
+    ) -> int:
+        ...
+
+    def list_context_terms(
+        self,
+        context_id: int,
+    ) -> tuple[CorporateContextTerm, ...]:
+        ...
+
+
 class SourceUnitOfWork(Protocol):
     """Transaction boundary for source persistence."""
 
     @property
     def repository(self) -> SourceRepository:
+        ...
+
+    @property
+    def corporate_repository(
+        self,
+    ) -> CorporateKnowledgeRepository:
         ...
 
     def __enter__(self) -> Self:

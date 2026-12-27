@@ -12,6 +12,9 @@ from packages.ingestion.errors import SourceDatabaseError
 from packages.ingestion.ports import SourceRepository
 from patent_api.config import DatabaseSettings
 from patent_api.db.connection import connect_database
+from patent_api.repositories.corporate_repository import (
+    PostgresCorporateKnowledgeRepository,
+)
 from patent_api.repositories.source_repository import (
     PostgresSourceRepository,
 )
@@ -24,6 +27,9 @@ class PostgresSourceUnitOfWork:
         self._settings = settings
         self._connection: Connection[DictRow] | None = None
         self._repository: PostgresSourceRepository | None = None
+        self._corporate_repository: (
+            PostgresCorporateKnowledgeRepository | None
+        ) = None
         self._completed = False
 
     @property
@@ -34,6 +40,20 @@ class PostgresSourceUnitOfWork:
             )
 
         return self._repository
+
+    @property
+    def corporate_repository(
+        self,
+    ) -> PostgresCorporateKnowledgeRepository:
+        if (
+            self._corporate_repository is None
+            or self._completed
+        ):
+            raise RuntimeError(
+                "Corporate repository is not active."
+            )
+
+        return self._corporate_repository
 
     def __enter__(self) -> Self:
         if self._connection is not None:
@@ -56,12 +76,20 @@ class PostgresSourceUnitOfWork:
             ) from exc
         try:
             repository = PostgresSourceRepository(connection)
+            corporate_repository = (
+                PostgresCorporateKnowledgeRepository(
+                    connection
+                )
+            )
         except BaseException:
+            self._repository = None
+            self._corporate_repository = None
             connection.close()
             raise
 
         self._connection = connection
         self._repository = repository
+        self._corporate_repository = corporate_repository
 
         return self
 
@@ -103,6 +131,7 @@ class PostgresSourceUnitOfWork:
             finally:
                 self._connection = None
                 self._repository = None
+                self._corporate_repository = None
                 self._completed = True
 
         if isinstance(exc_value, PsycopgError):

@@ -137,3 +137,10 @@ class NormalizationExclusionReason(StrEnum):
     MISSING_DEFINITION = "missing_definition"
     INVALID_FIELD_TYPE = "invalid_field_type"
     QUALITY_ERROR = "quality_error"
+
+
+class ContextTermSourceKind(StrEnum):
+    """Origin of a corporate context term."""
+
+    ELEMENT_NAME = "element_name"
+    CONTEXT_LIST = "context_list"

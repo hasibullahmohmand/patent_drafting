@@ -1,6 +1,11 @@
 """Shared domain models for the patent drafting system."""
 
 from packages.domain.base import DomainModel, RawSourceModel
+from packages.domain.corporate import (
+    CorporateContextTerm,
+    CorporateDefinition,
+    CorporatePatentContext,
+)
 from packages.domain.elements import (
     TechnicalElement,
     TechnicalFact,
@@ -48,6 +53,9 @@ from packages.domain.visuals import (
 __all__ = [
     "BoundingBox",
     "ConflictType",
+    "CorporateContextTerm",
+    "CorporateDefinition",
+    "CorporatePatentContext",
     "DomainModel",
     "Evidence",
     "EvidenceType",

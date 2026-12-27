@@ -1,0 +1,752 @@
+"""PostgreSQL repository for corporate patent knowledge."""
+
+from psycopg import Connection
+from psycopg.rows import DictRow
+
+from packages.domain.corporate import (
+    CorporateContextTerm,
+    CorporateDefinition,
+    CorporatePatentContext,
+)
+from packages.domain.enums import ContextTermSourceKind
+from packages.ingestion.corporate_context import CONTEXT_VERSION
+from packages.ingestion.data_quality import RULE_VERSION
+from packages.ingestion.errors import SourceDataIntegrityError
+from packages.ingestion.normalization import (
+    NORMALIZATION_VERSION,
+    normalize_search_key,
+    normalize_source_file_name,
+    normalize_text,
+)
+
+
+class PostgresCorporateKnowledgeRepository:
+    """Persist versioned and traceable corporate knowledge."""
+
+    def __init__(
+        self,
+        connection: Connection[DictRow],
+    ) -> None:
+        if connection.autocommit:
+            raise ValueError(
+                "Corporate repository requires a transaction."
+            )
+
+        self._connection = connection
+
+    @staticmethod
+    def _map_context(
+        record: DictRow,
+    ) -> CorporatePatentContext:
+        data = dict(record)
+        data.pop("created_at", None)
+
+        return CorporatePatentContext.model_validate(
+            data,
+            strict=False,
+        )
+
+    @staticmethod
+    def _map_definition(
+        record: DictRow,
+    ) -> CorporateDefinition:
+        data = dict(record)
+        data.pop("created_at", None)
+
+        return CorporateDefinition.model_validate(
+            data,
+            strict=False,
+        )
+
+    @staticmethod
+    def _map_term(
+        record: DictRow,
+    ) -> CorporateContextTerm:
+        data = dict(record)
+        data.pop("created_at", None)
+
+        data["source_row_ids"] = tuple(
+            data["source_row_ids"]
+        )
+
+        return CorporateContextTerm.model_validate(
+            data,
+            strict=False,
+        )
+
+    @staticmethod
+    def _assert_same_content(
+        expected,
+        actual,
+    ) -> None:
+        if (
+            expected.model_dump(exclude={"id"})
+            != actual.model_dump(exclude={"id"})
+        ):
+            raise SourceDataIntegrityError(
+                "Corporate content changed without "
+                "a processing version update."
+            )
+
+    def create_context(
+        self,
+        context: CorporatePatentContext,
+    ) -> tuple[CorporatePatentContext, bool]:
+        if context.id is not None:
+            raise SourceDataIntegrityError(
+                "Cannot create an already persisted context."
+            )
+
+        if (
+            context.context_version != CONTEXT_VERSION
+            or context.normalization_version
+            != NORMALIZATION_VERSION
+            or context.quality_rule_version != RULE_VERSION
+        ):
+            raise SourceDataIntegrityError(
+                "Unsupported context processing version."
+            )
+
+        if (
+            normalize_source_file_name(
+                context.source_file_name
+            )
+            != context.source_file_name
+        ):
+            raise SourceDataIntegrityError(
+                "Invalid normalized source file name."
+            )
+
+        if (
+            normalize_search_key(context.patent_title)
+            != context.patent_title_key
+        ):
+            raise SourceDataIntegrityError(
+                "Invalid patent title key."
+            )
+
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT dataset_type
+                FROM public.source_imports
+                WHERE id = %s
+                """,
+                (context.source_import_id,),
+            )
+
+            source = cursor.fetchone()
+
+            if (
+                source is None
+                or source["dataset_type"] != "primary"
+            ):
+                raise SourceDataIntegrityError(
+                    "Corporate context requires "
+                    "an existing primary import."
+                )
+
+            cursor.execute(
+                """
+                SELECT 1
+                FROM public.normalized_source_rows n
+                JOIN public.source_rows r
+                    ON r.id = n.source_row_id
+                WHERE r.import_id = %s
+                    AND n.source_file_name = %s
+                    AND n.normalization_version = %s
+                    AND n.quality_rule_version = %s
+                    AND n.dataset_type = 'primary'
+                    AND n.status = 'eligible'
+                LIMIT 1
+                """,
+                (
+                    context.source_import_id,
+                    context.source_file_name,
+                    context.normalization_version,
+                    context.quality_rule_version,
+                ),
+            )
+
+            if cursor.fetchone() is None:
+                raise SourceDataIntegrityError(
+                    "Context has no eligible source rows."
+                )
+
+            cursor.execute(
+                """
+                INSERT INTO corporate.patent_contexts (
+                    source_import_id,
+                    source_file_name,
+                    patent_title,
+                    patent_title_key,
+                    normalization_version,
+                    quality_rule_version,
+                    context_version,
+                    context_hash
+                )
+                VALUES (
+                    %s, %s, %s, %s,
+                    %s, %s, %s, %s
+                )
+                ON CONFLICT ON CONSTRAINT
+                    corporate_context_identity_key
+                DO NOTHING
+                RETURNING *
+                """,
+                (
+                    context.source_import_id,
+                    context.source_file_name,
+                    context.patent_title,
+                    context.patent_title_key,
+                    context.normalization_version,
+                    context.quality_rule_version,
+                    context.context_version,
+                    context.context_hash,
+                ),
+            )
+
+            record = cursor.fetchone()
+
+            if record is not None:
+                return self._map_context(record), True
+
+            cursor.execute(
+                """
+                SELECT *
+                FROM corporate.patent_contexts
+                WHERE source_import_id = %s
+                    AND source_file_name = %s
+                    AND normalization_version = %s
+                    AND quality_rule_version = %s
+                    AND context_version = %s
+                """,
+                (
+                    context.source_import_id,
+                    context.source_file_name,
+                    context.normalization_version,
+                    context.quality_rule_version,
+                    context.context_version,
+                ),
+            )
+
+            record = cursor.fetchone()
+
+            if record is None:
+                raise SourceDataIntegrityError(
+                    "Existing context could not be loaded."
+                )
+
+            existing = self._map_context(record)
+
+            self._assert_same_content(
+                context,
+                existing,
+            )
+
+            return existing, False
+
+    def get_context(
+        self,
+        context_id: int,
+    ) -> CorporatePatentContext | None:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM corporate.patent_contexts
+                WHERE id = %s
+                """,
+                (context_id,),
+            )
+
+            record = cursor.fetchone()
+
+        if record is None:
+            return None
+
+        return self._map_context(record)
+
+    def list_contexts(
+        self,
+        source_import_id: int,
+        *,
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        context_version: str = "1",
+    ) -> tuple[CorporatePatentContext, ...]:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM corporate.patent_contexts
+                WHERE source_import_id = %s
+                    AND normalization_version = %s
+                    AND quality_rule_version = %s
+                    AND context_version = %s
+                ORDER BY source_file_name, id
+                """,
+                (
+                    source_import_id,
+                    normalization_version,
+                    quality_rule_version,
+                    context_version,
+                ),
+            )
+
+            return tuple(
+                self._map_context(record)
+                for record in cursor.fetchall()
+            )
+
+    def _require_context(
+        self,
+        context_id: int,
+    ) -> CorporatePatentContext:
+        context = self.get_context(context_id)
+
+        if context is None:
+            raise SourceDataIntegrityError(
+                "Corporate context does not exist."
+            )
+
+        return context
+
+    def _validate_definitions(
+        self,
+        context: CorporatePatentContext,
+        definitions: tuple[CorporateDefinition, ...],
+    ) -> None:
+        normalized_ids = set()
+
+        for definition in definitions:
+            if definition.id is not None:
+                raise SourceDataIntegrityError(
+                    "Cannot insert a persisted definition."
+                )
+
+            if definition.context_id != context.id:
+                raise SourceDataIntegrityError(
+                    "Definition belongs to another context."
+                )
+
+            if (
+                definition.normalization_version
+                != context.normalization_version
+                or definition.quality_rule_version
+                != context.quality_rule_version
+                or definition.context_version
+                != context.context_version
+            ):
+                raise SourceDataIntegrityError(
+                    "Definition processing version mismatch."
+                )
+
+            normalized_id = (
+                definition.normalized_source_row_id
+            )
+
+            if normalized_id in normalized_ids:
+                raise SourceDataIntegrityError(
+                    "Duplicate definition input identity."
+                )
+
+            normalized_ids.add(normalized_id)
+
+        if not normalized_ids:
+            return
+
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    n.*,
+                    r.import_id AS source_import_id
+                FROM public.normalized_source_rows n
+                JOIN public.source_rows r
+                    ON r.id = n.source_row_id
+                WHERE n.id = ANY(%s::bigint[])
+                """,
+                (sorted(normalized_ids),),
+            )
+
+            sources = {
+                record["id"]: record
+                for record in cursor.fetchall()
+            }
+
+        if set(sources) != normalized_ids:
+            raise SourceDataIntegrityError(
+                "Unknown normalized definition source."
+            )
+
+        copied_fields = (
+            "source_row_id",
+            "reference",
+            "element_name",
+            "element_name_key",
+            "definition",
+            "position_text",
+            "content_hash",
+            "normalization_version",
+            "quality_rule_version",
+            "duplicate_of_source_row_id",
+        )
+
+        for definition in definitions:
+            source = sources[
+                definition.normalized_source_row_id
+            ]
+
+            if (
+                source["source_import_id"]
+                != context.source_import_id
+                or source["source_file_name"]
+                != context.source_file_name
+                or source["dataset_type"] != "primary"
+                or source["status"] != "eligible"
+            ):
+                raise SourceDataIntegrityError(
+                    "Definition source is not eligible "
+                    "for this corporate context."
+                )
+
+            if (
+                source["patent_title_key"] is not None
+                and source["patent_title_key"]
+                != context.patent_title_key
+            ):
+                raise SourceDataIntegrityError(
+                    "Definition patent title mismatch."
+                )
+
+            for field in copied_fields:
+                if (
+                    getattr(definition, field)
+                    != source[field]
+                ):
+                    raise SourceDataIntegrityError(
+                        f"Definition source mismatch: {field}"
+                    )
+
+    def insert_definitions(
+        self,
+        context_id: int,
+        definitions: tuple[CorporateDefinition, ...],
+    ) -> int:
+        context = self._require_context(context_id)
+
+        self._validate_definitions(
+            context,
+            definitions,
+        )
+
+        inserted_count = 0
+
+        with self._connection.cursor() as cursor:
+            for definition in definitions:
+                cursor.execute(
+                    """
+                    INSERT INTO corporate.definitions (
+                        context_id,
+                        source_row_id,
+                        normalized_source_row_id,
+                        reference,
+                        element_name,
+                        element_name_key,
+                        definition,
+                        position_text,
+                        content_hash,
+                        normalization_version,
+                        quality_rule_version,
+                        context_version,
+                        duplicate_of_source_row_id
+                    )
+                    VALUES (
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s, %s, %s,
+                        %s, %s, %s
+                    )
+                    ON CONFLICT ON CONSTRAINT
+                        corporate_definition_identity_key
+                    DO NOTHING
+                    RETURNING id
+                    """,
+                    (
+                        definition.context_id,
+                        definition.source_row_id,
+                        definition.normalized_source_row_id,
+                        definition.reference,
+                        definition.element_name,
+                        definition.element_name_key,
+                        definition.definition,
+                        definition.position_text,
+                        definition.content_hash,
+                        definition.normalization_version,
+                        definition.quality_rule_version,
+                        definition.context_version,
+                        definition.duplicate_of_source_row_id,
+                    ),
+                )
+
+                if cursor.fetchone() is not None:
+                    inserted_count += 1
+                    continue
+
+                cursor.execute(
+                    """
+                    SELECT *
+                    FROM corporate.definitions
+                    WHERE normalized_source_row_id = %s
+                        AND context_version = %s
+                    """,
+                    (
+                        definition.normalized_source_row_id,
+                        definition.context_version,
+                    ),
+                )
+
+                record = cursor.fetchone()
+
+                if record is None:
+                    raise SourceDataIntegrityError(
+                        "Existing definition could not be loaded."
+                    )
+
+                self._assert_same_content(
+                    definition,
+                    self._map_definition(record),
+                )
+
+        return inserted_count
+
+    def list_definitions(
+        self,
+        context_id: int,
+    ) -> tuple[CorporateDefinition, ...]:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM corporate.definitions
+                WHERE context_id = %s
+                ORDER BY source_row_id, id
+                """,
+                (context_id,),
+            )
+
+            return tuple(
+                self._map_definition(record)
+                for record in cursor.fetchall()
+            )
+
+    def _validate_context_terms(
+        self,
+        context: CorporatePatentContext,
+        terms: tuple[CorporateContextTerm, ...],
+    ) -> None:
+        identities = set()
+        required_source_ids = set()
+
+        for term in terms:
+            if term.id is not None:
+                raise SourceDataIntegrityError(
+                    "Cannot insert a persisted context term."
+                )
+
+            if term.context_id != context.id:
+                raise SourceDataIntegrityError(
+                    "Term belongs to another context."
+                )
+
+            if (
+                normalize_text(term.term) != term.term
+                or normalize_search_key(term.term)
+                != term.term_key
+            ):
+                raise SourceDataIntegrityError(
+                    "Invalid normalized context term."
+                )
+
+            identity = (
+                term.term_key,
+                term.source_kind,
+            )
+
+            if identity in identities:
+                raise SourceDataIntegrityError(
+                    "Duplicate context term input identity."
+                )
+
+            identities.add(identity)
+
+            required_source_ids.update(
+                term.source_row_ids
+            )
+
+        if not required_source_ids:
+            return
+
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                    n.source_row_id,
+                    n.element_name_key,
+                    n.context_elements_text
+                FROM public.normalized_source_rows n
+                JOIN public.source_rows r
+                    ON r.id = n.source_row_id
+                WHERE n.source_row_id = ANY(%s::bigint[])
+                    AND r.import_id = %s
+                    AND n.source_file_name = %s
+                    AND n.normalization_version = %s
+                    AND n.quality_rule_version = %s
+                    AND n.dataset_type = 'primary'
+                    AND n.status = 'eligible'
+                """,
+                (
+                    sorted(required_source_ids),
+                    context.source_import_id,
+                    context.source_file_name,
+                    context.normalization_version,
+                    context.quality_rule_version,
+                ),
+            )
+
+            sources = {
+                record["source_row_id"]: record
+                for record in cursor.fetchall()
+            }
+
+        if set(sources) != required_source_ids:
+            raise SourceDataIntegrityError(
+                "Invalid context term source membership."
+            )
+
+        context_keys = {
+            source_id: {
+                normalize_search_key(value)
+                for value in (
+                    source["context_elements_text"] or ""
+                ).split(",")
+            }
+            for source_id, source in sources.items()
+        }
+
+        for term in terms:
+            for source_id in term.source_row_ids:
+                source = sources[source_id]
+
+                if (
+                    term.source_kind
+                    == ContextTermSourceKind.ELEMENT_NAME
+                ):
+                    supported = (
+                        source["element_name_key"]
+                        == term.term_key
+                    )
+                else:
+                    supported = (
+                        term.term_key
+                        in context_keys[source_id]
+                    )
+
+                if not supported:
+                    raise SourceDataIntegrityError(
+                        "Context term is not supported "
+                        "by its declared source."
+                    )
+
+    def insert_context_terms(
+        self,
+        context_id: int,
+        terms: tuple[CorporateContextTerm, ...],
+    ) -> int:
+        context = self._require_context(context_id)
+
+        self._validate_context_terms(
+            context,
+            terms,
+        )
+
+        inserted_count = 0
+
+        with self._connection.cursor() as cursor:
+            for term in terms:
+                cursor.execute(
+                    """
+                    INSERT INTO corporate.context_terms (
+                        context_id,
+                        term,
+                        term_key,
+                        source_kind,
+                        source_row_ids
+                    )
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT ON CONSTRAINT
+                        corporate_term_identity_key
+                    DO NOTHING
+                    RETURNING id
+                    """,
+                    (
+                        term.context_id,
+                        term.term,
+                        term.term_key,
+                        term.source_kind.value,
+                        list(term.source_row_ids),
+                    ),
+                )
+
+                if cursor.fetchone() is not None:
+                    inserted_count += 1
+                    continue
+
+                cursor.execute(
+                    """
+                    SELECT *
+                    FROM corporate.context_terms
+                    WHERE context_id = %s
+                        AND term_key = %s
+                        AND source_kind = %s
+                    """,
+                    (
+                        term.context_id,
+                        term.term_key,
+                        term.source_kind.value,
+                    ),
+                )
+
+                record = cursor.fetchone()
+
+                if record is None:
+                    raise SourceDataIntegrityError(
+                        "Existing context term could not be loaded."
+                    )
+
+                self._assert_same_content(
+                    term,
+                    self._map_term(record),
+                )
+
+        return inserted_count
+
+    def list_context_terms(
+        self,
+        context_id: int,
+    ) -> tuple[CorporateContextTerm, ...]:
+        with self._connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT *
+                FROM corporate.context_terms
+                WHERE context_id = %s
+                ORDER BY term_key, source_kind, id
+                """,
+                (context_id,),
+            )
+
+            return tuple(
+                self._map_term(record)
+                for record in cursor.fetchall()
+            )
