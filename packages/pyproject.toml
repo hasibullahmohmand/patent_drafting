@@ -14,13 +14,17 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+documents = ["python-docx>=1.1", "pymupdf>=1.24"]
+experiments = ["numpy>=1.26", "matplotlib>=3.8"]
+gpu = ["torch>=2.2", "transformers>=4.49", "accelerate>=0.30", "pillow>=10"]
+quantization = ["bitsandbytes>=0.43"]
 
 [project.scripts]
 patent-ingest = "rag.ingestion.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["domain*", "rag*", "evaluation*"]
+include = ["domain*", "rag*", "evaluation*", "agents*", "models*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
