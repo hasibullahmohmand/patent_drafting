@@ -39,3 +39,6 @@ class SourceFileChangedError(DatasetImportError):
 
 class ImportAuditError(DatasetImportError):
     """Import attempt could not be recorded or finalized."""
+
+class SourceDatabaseError(SourceRepositoryError):
+    """A database operation failed during source persistence."""

@@ -5,8 +5,10 @@ from types import TracebackType
 from typing import Self
 
 from psycopg import Connection
+from psycopg import Error as PsycopgError
 from psycopg.rows import DictRow
 
+from packages.ingestion.errors import SourceDatabaseError
 from packages.ingestion.ports import SourceRepository
 from patent_api.config import DatabaseSettings
 from patent_api.db.connection import connect_database
@@ -43,12 +45,15 @@ class PostgresSourceUnitOfWork:
             raise RuntimeError(
                 "Completed unit of work cannot be reused."
             )
-
-        connection = connect_database(
-            self._settings,
-            autocommit=False,
-        )
-
+        try:
+            connection = connect_database(
+                self._settings,
+                autocommit=False,
+            )
+        except PsycopgError as exc:
+            raise SourceDatabaseError(
+                "Source database connection failed."
+            ) from exc
         try:
             repository = PostgresSourceRepository(connection)
         except BaseException:
@@ -99,6 +104,11 @@ class PostgresSourceUnitOfWork:
                 self._connection = None
                 self._repository = None
                 self._completed = True
+
+        if isinstance(exc_value, PsycopgError):
+            raise SourceDatabaseError(
+                "Source database operation failed."
+            ) from exc_value
 
 
 class PostgresSourceUnitOfWorkFactory:
