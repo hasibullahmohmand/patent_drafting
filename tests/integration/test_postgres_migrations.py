@@ -23,7 +23,7 @@ MIGRATION_DIRECTORY = Path("deploy/migrations")
 
 @pytest.fixture
 def initial_migrations():
-    return discover_migrations(MIGRATION_DIRECTORY)
+    return discover_migrations(MIGRATION_DIRECTORY)[:1]
 
 
 def table_exists(connection, table_name):

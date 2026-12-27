@@ -1,0 +1,78 @@
+
+"""Repository contracts for corporate source ingestion."""
+
+from typing import Protocol
+from uuid import UUID
+
+from packages.domain.raw_sources import (
+    SourceImport,
+    SourceImportAttempt,
+    SourceRow,
+)
+
+
+class SourceRepository(Protocol):
+    """Persistence contract for original source datasets."""
+
+    def find_import_by_hash(
+        self,
+        sha256: str,
+    ) -> SourceImport | None:
+        ...
+
+    def get_import(
+        self,
+        import_id: int,
+    ) -> SourceImport | None:
+        ...
+
+    def create_import(
+        self,
+        source: SourceImport,
+    ) -> SourceImport:
+        ...
+
+    def insert_rows(
+        self,
+        rows: tuple[SourceRow, ...],
+    ) -> int:
+        ...
+
+    def get_row(
+        self,
+        row_id: int,
+    ) -> SourceRow | None:
+        ...
+
+    def list_rows(
+        self,
+        import_id: int,
+        *,
+        after_id: int = 0,
+        limit: int = 1000,
+    ) -> tuple[SourceRow, ...]:
+        ...
+
+    def count_rows(
+        self,
+        import_id: int,
+    ) -> int:
+        ...
+
+    def create_attempt(
+        self,
+        attempt: SourceImportAttempt,
+    ) -> SourceImportAttempt:
+        ...
+
+    def finish_attempt(
+        self,
+        attempt: SourceImportAttempt,
+    ) -> SourceImportAttempt:
+        ...
+
+    def get_attempt(
+        self,
+        attempt_id: UUID,
+    ) -> SourceImportAttempt | None:
+        ...
