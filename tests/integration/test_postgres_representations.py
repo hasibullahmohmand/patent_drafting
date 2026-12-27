@@ -1,146 +1,24 @@
 """Integration tests for PostgreSQL corporate search representations."""
 
-from pathlib import Path
-
 import pytest
 from openpyxl import Workbook
-from patent_api.db.connection import connect_database
-from patent_api.db.migrations import (
-    discover_migrations,
-    run_migrations,
-)
 from patent_api.repositories.corporate_repository import (
     PostgresCorporateKnowledgeRepository,
-)
-from patent_api.repositories.source_unit_of_work import (
-    PostgresSourceUnitOfWorkFactory,
 )
 
 from packages.domain.enums import (
     SearchRepresentationType,
     SourceDatasetType,
 )
-from packages.ingestion.corporate_context import (
-    CorporateKnowledgeService,
-)
-from packages.ingestion.data_quality import DataQualityService
 from packages.ingestion.errors import SourceDataIntegrityError
-from packages.ingestion.excel_parser import (
-    AUXILIARY_HEADERS,
-    PRIMARY_HEADERS,
-)
+from packages.ingestion.excel_parser import AUXILIARY_HEADERS
 from packages.ingestion.import_service import ImportService
 from packages.ingestion.models import ImportRequest
-from packages.ingestion.normalization import NormalizationService
 from packages.rag.representations import (
     SearchRepresentationBuilder,
     SearchRepresentationService,
     calculate_representation_hash,
 )
-
-
-@pytest.fixture
-def representation_environment(
-    isolated_database_settings,
-    tmp_path,
-):
-    settings = isolated_database_settings
-
-    with connect_database(
-        settings,
-        autocommit=True,
-    ) as connection:
-        run_migrations(
-            connection,
-            discover_migrations(
-                Path("deploy/migrations")
-            ),
-        )
-
-    factory = PostgresSourceUnitOfWorkFactory(settings)
-
-    workbook = Workbook()
-    sheet = workbook.active
-
-    sheet.append(list(PRIMARY_HEADERS))
-
-    sensor = [
-        "10",
-        "Sensör",
-        "Sıcaklığı ölçen sensör.",
-        "Gövde",
-        "Bir ölçüm sistemi",
-        "P0001.xlsx",
-        "Sensör, Gövde",
-    ]
-
-    sheet.append(sensor)
-    sheet.append(sensor)
-
-    sheet.append([
-        "20",
-        "Gövde",
-        "Unsurları taşıyan gövde.",
-        None,
-        "Bir ölçüm sistemi",
-        "P0001.xlsx",
-        "Sensör, Gövde",
-    ])
-
-    sheet.append([
-        "30",
-        "İşlemci",
-        "Verileri işleyen işlemci.",
-        None,
-        "Bir kontrol sistemi",
-        "P0002.xlsx",
-        "İşlemci, Bağlayıcı",
-    ])
-
-    sheet.append([
-        "40",
-        "Bağlayıcı",
-        None,
-        None,
-        "Bir kontrol sistemi",
-        "P0002.xlsx",
-        "İşlemci, Bağlayıcı",
-    ])
-
-    path = tmp_path / "primary.xlsx"
-
-    workbook.save(path)
-    workbook.close()
-
-    imported = ImportService(factory).import_file(
-        ImportRequest(
-            file_path=path,
-            dataset_type=SourceDatasetType.PRIMARY,
-        )
-    )
-
-    assert imported.succeeded
-    assert imported.source is not None
-    assert imported.source.id is not None
-
-    import_id = imported.source.id
-
-    DataQualityService(factory).analyze_import(
-        import_id,
-        persist=True,
-    )
-
-    NormalizationService(factory).normalize_import(
-        import_id,
-        persist=True,
-    )
-
-    CorporateKnowledgeService(factory).build_import(
-        import_id,
-        persist=True,
-    )
-
-    return factory, import_id
 
 
 def representation_count(factory, import_id):

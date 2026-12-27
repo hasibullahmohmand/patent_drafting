@@ -13,6 +13,7 @@ from packages.domain.elements import (
     TechnicalRelation,
 )
 from packages.domain.enums import (
+    BM25Method,
     ConflictType,
     DataQualityIssueType,
     DataQualitySeverity,
@@ -22,6 +23,8 @@ from packages.domain.enums import (
     InformationStatus,
     LocalizationStatus,
     RelationType,
+    RetrievalMethod,
+    SearchRepresentationType,
     SourceDatasetType,
     SourceType,
     VerificationStatus,
@@ -39,6 +42,13 @@ from packages.domain.raw_sources import (
     SourceImportAttempt,
     SourceRow,
 )
+from packages.domain.retrieval import (
+    BM25Config,
+    BM25IndexManifest,
+    LexicalSearchHit,
+    LexicalSearchResult,
+    SearchQuery,
+)
 from packages.domain.sources import (
     Evidence,
     SourceDocument,
@@ -52,6 +62,9 @@ from packages.domain.visuals import (
 )
 
 __all__ = [
+    "BM25Config",
+    "BM25IndexManifest",
+    "BM25Method",
     "BoundingBox",
     "ConflictType",
     "CorporateContextTerm",
@@ -63,10 +76,15 @@ __all__ = [
     "InformationPriority",
     "InformationStatus",
     "Invention",
+    "LexicalSearchHit",
+    "LexicalSearchResult",
     "LocalizationStatus",
     "MissingInformation",
     "RelationType",
+    "RetrievalMethod",
+    "SearchQuery",
     "SearchRepresentation",
+    "SearchRepresentationType",
     "SourceDocument",
     "SourceReference",
     "SourceType",

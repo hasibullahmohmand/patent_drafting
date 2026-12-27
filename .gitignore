@@ -80,3 +80,5 @@ compose.override.yaml
 docker-compose.override.yaml
 
 /data/raw/
+/storage/indexes/
+/storage/evaluation/

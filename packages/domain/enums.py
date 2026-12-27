@@ -152,3 +152,13 @@ class SearchRepresentationType(StrEnum):
     DEFINITION_ONLY = "A"
     NAME_DEFINITION = "B"
     CONTEXTUAL = "C"
+
+
+class RetrievalMethod(StrEnum):
+    BM25 = "bm25"
+    DENSE = "dense"
+    HYBRID = "hybrid"
+
+
+class BM25Method(StrEnum):
+    LUCENE = "lucene"
