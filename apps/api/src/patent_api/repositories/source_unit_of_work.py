@@ -1,0 +1,111 @@
+
+"""PostgreSQL transaction boundaries for source ingestion."""
+
+from types import TracebackType
+from typing import Self
+
+from psycopg import Connection
+from psycopg.rows import DictRow
+
+from packages.ingestion.ports import SourceRepository
+from patent_api.config import DatabaseSettings
+from patent_api.db.connection import connect_database
+from patent_api.repositories.source_repository import (
+    PostgresSourceRepository,
+)
+
+
+class PostgresSourceUnitOfWork:
+    """Manage an independent source persistence transaction."""
+
+    def __init__(self, settings: DatabaseSettings):
+        self._settings = settings
+        self._connection: Connection[DictRow] | None = None
+        self._repository: PostgresSourceRepository | None = None
+        self._completed = False
+
+    @property
+    def repository(self) -> SourceRepository:
+        if self._repository is None or self._completed:
+            raise RuntimeError(
+                "Unit of work has no active transaction."
+            )
+
+        return self._repository
+
+    def __enter__(self) -> Self:
+        if self._connection is not None:
+            raise RuntimeError(
+                "Unit of work is already active."
+            )
+
+        if self._completed:
+            raise RuntimeError(
+                "Completed unit of work cannot be reused."
+            )
+
+        connection = connect_database(
+            self._settings,
+            autocommit=False,
+        )
+
+        try:
+            repository = PostgresSourceRepository(connection)
+        except BaseException:
+            connection.close()
+            raise
+
+        self._connection = connection
+        self._repository = repository
+
+        return self
+
+    def commit(self) -> None:
+        if self._connection is None or self._completed:
+            raise RuntimeError(
+                "No active transaction to commit."
+            )
+
+        self._connection.commit()
+        self._completed = True
+
+    def rollback(self) -> None:
+        if self._connection is None or self._completed:
+            raise RuntimeError(
+                "No active transaction to roll back."
+            )
+
+        self._connection.rollback()
+        self._completed = True
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        connection = self._connection
+
+        if connection is None:
+            return
+
+        try:
+            if not self._completed:
+                connection.rollback()
+        finally:
+            try:
+                connection.close()
+            finally:
+                self._connection = None
+                self._repository = None
+                self._completed = True
+
+
+class PostgresSourceUnitOfWorkFactory:
+    """Create a new unit of work for each transaction."""
+
+    def __init__(self, settings: DatabaseSettings):
+        self._settings = settings
+
+    def __call__(self) -> PostgresSourceUnitOfWork:
+        return PostgresSourceUnitOfWork(self._settings)

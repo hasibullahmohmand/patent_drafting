@@ -1,7 +1,8 @@
 
 """Repository contracts for corporate source ingestion."""
 
-from typing import Protocol
+from types import TracebackType
+from typing import Protocol, Self
 from uuid import UUID
 
 from packages.domain.raw_sources import (
@@ -75,4 +76,36 @@ class SourceRepository(Protocol):
         self,
         attempt_id: UUID,
     ) -> SourceImportAttempt | None:
+        ...
+
+
+class SourceUnitOfWork(Protocol):
+    """Transaction boundary for source persistence."""
+
+    @property
+    def repository(self) -> SourceRepository:
+        ...
+
+    def __enter__(self) -> Self:
+        ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        ...
+
+    def commit(self) -> None:
+        ...
+
+    def rollback(self) -> None:
+        ...
+
+
+class SourceUnitOfWorkFactory(Protocol):
+    """Create an independent source transaction."""
+
+    def __call__(self) -> SourceUnitOfWork:
         ...

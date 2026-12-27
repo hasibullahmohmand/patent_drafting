@@ -8,14 +8,12 @@ from openpyxl import Workbook
 
 from packages.domain.enums import SourceDatasetType
 from packages.ingestion.excel_parser import (
-    ExcelParserError,
-    parse_excel,
-)
-from packages.ingestion.schemas import (
     AUXILIARY_HEADERS,
     PRIMARY_HEADERS,
     DatasetSchemaError,
+    ExcelParserError,
     get_expected_headers,
+    parse_excel,
     validate_headers,
 )
 

@@ -1,4 +1,3 @@
-
 """Read and validate corporate Excel datasets."""
 
 from pathlib import Path
@@ -7,15 +6,58 @@ from openpyxl import load_workbook
 
 from packages.domain.enums import SourceDatasetType
 from packages.domain.raw_sources import RawCell
-from packages.ingestion.hashing import (
-    calculate_file_sha256,
-    calculate_row_hash,
-)
+from packages.ingestion.hashing import calculate_file_sha256, calculate_row_hash
 from packages.ingestion.models import ParsedRow, ParsedWorkbook
-from packages.ingestion.schemas import (
-    DatasetSchemaError,
-    validate_headers,
+
+PRIMARY_HEADERS = (
+    "Unsur Referansı",
+    "Unsur İsmi",
+    "Tanım",
+    "Konum",
+    "Tarifname Başlığı",
+    "File Name",
+    "Tarifnamede Geçen Tüm Unsurlar",
 )
+
+AUXILIARY_HEADERS = (
+    *PRIMARY_HEADERS,
+    "Common General Knowledge",
+    "Case Specific Definition",
+)
+
+
+class DatasetSchemaError(ValueError):
+    """Raised when a spreadsheet does not match its dataset schema."""
+
+
+def get_expected_headers(
+    dataset_type: SourceDatasetType,
+) -> tuple[str, ...]:
+    """Return the expected headers for a dataset type."""
+
+    if dataset_type == SourceDatasetType.PRIMARY:
+        return PRIMARY_HEADERS
+
+    if dataset_type == SourceDatasetType.AUXILIARY:
+        return AUXILIARY_HEADERS
+
+    raise DatasetSchemaError("Unsupported dataset type.")
+
+
+def validate_headers(
+    headers: tuple[str | None, ...],
+    dataset_type: SourceDatasetType,
+) -> None:
+    """Require the expected source schema without modifying headers."""
+
+    expected = get_expected_headers(dataset_type)
+
+    if headers != expected:
+        raise DatasetSchemaError(
+            f"Invalid headers for {dataset_type.value} dataset. "
+            f"Expected: {expected!r}. "
+            f"Received: {headers!r}."
+        )
 
 
 class ExcelParserError(RuntimeError):
