@@ -78,3 +78,5 @@ logs/
 # Docker local overrides
 compose.override.yaml
 docker-compose.override.yaml
+
+/data/raw/

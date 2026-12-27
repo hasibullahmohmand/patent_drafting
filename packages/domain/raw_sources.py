@@ -1,7 +1,7 @@
 
 """Raw source models for lossless corporate dataset ingestion."""
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Self
 from uuid import UUID
 
@@ -20,7 +20,7 @@ NonNegativeInteger = Annotated[int, Field(ge=0)]
 NonEmptyString = Annotated[str, Field(min_length=1)]
 SHA256 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
-RawCellValue = str | int | float | bool | date | datetime | time | None
+RawCellValue = str | int | float | bool | date | datetime | time | timedelta | None
 
 
 class RawCell(RawSourceModel):

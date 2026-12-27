@@ -5,6 +5,7 @@ description = "Core AI components for patent drafting"
 requires-python = ">=3.12,<3.13"
 
 dependencies = [
+    "openpyxl>=3.1,<4",
     "pydantic>=2.10,<3",
 ]
 
@@ -21,6 +22,7 @@ packages = [
     "packages.graphs",
     "packages.rag",
     "packages.evaluation",
+    "packages.ingestion",
 ]
 
 [tool.setuptools.package-dir]
