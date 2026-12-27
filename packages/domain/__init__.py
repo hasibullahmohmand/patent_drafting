@@ -1,6 +1,6 @@
 """Shared domain models for the patent drafting system."""
 
-from packages.domain.base import DomainModel
+from packages.domain.base import DomainModel, RawSourceModel
 from packages.domain.elements import (
     TechnicalElement,
     TechnicalFact,
@@ -8,11 +8,15 @@ from packages.domain.elements import (
 )
 from packages.domain.enums import (
     ConflictType,
+    DataQualityIssueType,
+    DataQualitySeverity,
     EvidenceType,
+    ImportStatus,
     InformationPriority,
     InformationStatus,
     LocalizationStatus,
     RelationType,
+    SourceDatasetType,
     SourceType,
     VerificationStatus,
     VisualType,
@@ -21,6 +25,13 @@ from packages.domain.invention import (
     Invention,
     MissingInformation,
     TechnicalConflict,
+)
+from packages.domain.raw_sources import (
+    DataQualityIssue,
+    RawCell,
+    SourceImport,
+    SourceImportAttempt,
+    SourceRow,
 )
 from packages.domain.sources import (
     Evidence,
@@ -58,4 +69,14 @@ __all__ = [
     "VisualEvidence",
     "VisualRelationEvidence",
     "VisualType",
+    "DataQualityIssue",
+    "DataQualityIssueType",
+    "DataQualitySeverity",
+    "ImportStatus",
+    "RawCell",
+    "RawSourceModel",
+    "SourceDatasetType",
+    "SourceImport",
+    "SourceImportAttempt",
+    "SourceRow",
 ]

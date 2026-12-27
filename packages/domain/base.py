@@ -12,3 +12,12 @@ class DomainModel(BaseModel):
         validate_assignment=True,
         str_strip_whitespace=True,
     )
+
+class RawSourceModel(DomainModel):
+    """Base model preserving original source values."""
+
+    model_config = ConfigDict(
+        str_strip_whitespace=False,
+        frozen=True,
+        allow_inf_nan=False,
+    )

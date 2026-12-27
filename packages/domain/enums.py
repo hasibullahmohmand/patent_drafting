@@ -85,3 +85,41 @@ class ConflictType(StrEnum):
     RELATION_MISMATCH = "relation_mismatch"
     TERMINOLOGY_MISMATCH = "terminology_mismatch"
     OTHER = "other"
+
+
+class SourceDatasetType(StrEnum):
+    """Role of a dataset in the corporate knowledge pipeline."""
+
+    PRIMARY = "primary"
+    AUXILIARY = "auxiliary"
+
+
+class ImportStatus(StrEnum):
+    """Execution status of a source import attempt."""
+
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class DataQualityIssueType(StrEnum):
+    """Types of quality issues found in source data."""
+
+    EMPTY_ROW = "empty_row"
+    MISSING_ELEMENT_NAME = "missing_element_name"
+    MISSING_REFERENCE = "missing_reference"
+    MISSING_DEFINITION = "missing_definition"
+    MISSING_PATENT_CONTEXT = "missing_patent_context"
+    EXACT_DUPLICATE = "exact_duplicate"
+    INCONSISTENT_CONTEXT = "inconsistent_context"
+    UNVERIFIED_POSITION = "unverified_position"
+    INCONSISTENT_SEMANTIC_SPLIT = "inconsistent_semantic_split"
+
+
+class DataQualitySeverity(StrEnum):
+    """Severity of a source data quality issue."""
+
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
