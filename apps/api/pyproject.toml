@@ -7,6 +7,8 @@ requires-python = ">=3.12,<3.13"
 
 dependencies = [
     "patent-core",
+    "psycopg[binary]>=3.2,<4",
+    "python-dotenv>=1,<2",
 ]
 
 [tool.uv.sources]
