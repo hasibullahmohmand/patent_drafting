@@ -8,8 +8,14 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 
-from packages.domain.enums import ImportStatus, SourceDatasetType
+from packages.domain.enums import (
+    DataQualityIssueType,
+    DataQualitySeverity,
+    ImportStatus,
+    SourceDatasetType,
+)
 from packages.domain.raw_sources import (
+    DataQualityIssue,
     SourceImport,
     SourceImportAttempt,
     SourceRow,
@@ -435,3 +441,213 @@ class PostgresSourceRepository:
             if record is not None
             else None
         )
+
+
+    @staticmethod
+    def _map_quality_issue(row) -> DataQualityIssue:
+        return DataQualityIssue(
+            id=row["id"],
+            source_row_id=row["source_row_id"],
+            issue_type=DataQualityIssueType(
+                row["issue_type"]
+            ),
+            severity=DataQualitySeverity(
+                row["severity"]
+            ),
+            description=row["description"],
+            affected_columns=tuple(
+                row["affected_columns"]
+            ),
+            related_source_row_ids=tuple(
+                row["related_source_row_ids"]
+            ),
+            rule_version=row["rule_version"],
+        )
+
+    def insert_quality_issues(
+        self,
+        import_id: int,
+        issues: tuple[DataQualityIssue, ...],
+    ) -> int:
+        if self.get_import(import_id) is None:
+            raise SourceDataIntegrityError(
+                "Source import does not exist."
+            )
+
+        if not issues:
+            return 0
+
+        required_row_ids: set[int] = set()
+        identities: set[tuple[int, str, str]] = set()
+
+        for issue in issues:
+            if issue.id is not None:
+                raise SourceDataIntegrityError(
+                    "Quality issue is already persisted."
+                )
+
+            identity = (
+                issue.source_row_id,
+                issue.issue_type.value,
+                issue.rule_version,
+            )
+
+            if identity in identities:
+                raise SourceDataIntegrityError(
+                    "Duplicate quality issue in input."
+                )
+
+            identities.add(identity)
+
+            if (
+                issue.source_row_id
+                in issue.related_source_row_ids
+            ):
+                raise SourceDataIntegrityError(
+                    "Quality issue references its own row."
+                )
+
+            required_row_ids.add(issue.source_row_id)
+
+            required_row_ids.update(
+                issue.related_source_row_ids
+            )
+
+        records = self._connection.execute(
+            """
+            SELECT id, import_id,
+                   jsonb_array_length(raw_data) AS column_count
+            FROM public.source_rows
+            WHERE id = ANY(%s::bigint[])
+            """,
+            (sorted(required_row_ids),),
+        ).fetchall()
+
+        rows_by_id = {
+            record["id"]: record
+            for record in records
+        }
+
+        if set(rows_by_id) != required_row_ids:
+            raise SourceDataIntegrityError(
+                "Quality issue references an unknown row."
+            )
+
+        if any(
+            record["import_id"] != import_id
+            for record in records
+        ):
+            raise SourceDataIntegrityError(
+                "Quality issue references another import."
+            )
+
+        for issue in issues:
+            column_count = rows_by_id[
+                issue.source_row_id
+            ]["column_count"]
+
+            if any(
+                column < 1 or column > column_count
+                for column in issue.affected_columns
+            ):
+                raise SourceDataIntegrityError(
+                    "Invalid affected column number."
+                )
+
+        inserted = 0
+
+        for issue in issues:
+            record = self._connection.execute(
+                """
+                INSERT INTO public.data_quality_issues (
+                    source_row_id,
+                    issue_type,
+                    severity,
+                    description,
+                    affected_columns,
+                    related_source_row_ids,
+                    rule_version
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (
+                    source_row_id,
+                    issue_type,
+                    rule_version
+                )
+                DO NOTHING
+                RETURNING id
+                """,
+                (
+                    issue.source_row_id,
+                    issue.issue_type.value,
+                    issue.severity.value,
+                    issue.description,
+                    list(issue.affected_columns),
+                    list(issue.related_source_row_ids),
+                    issue.rule_version,
+                ),
+            ).fetchone()
+
+            if record is not None:
+                inserted += 1
+                continue
+
+            existing = self._connection.execute(
+                """
+                SELECT *
+                FROM public.data_quality_issues
+                WHERE source_row_id = %s
+                  AND issue_type = %s
+                  AND rule_version = %s
+                """,
+                (
+                    issue.source_row_id,
+                    issue.issue_type.value,
+                    issue.rule_version,
+                ),
+            ).fetchone()
+
+            if existing is None:
+                raise SourceDataIntegrityError(
+                    "Existing quality issue could not be read."
+                )
+
+            stored = self._map_quality_issue(existing)
+
+            if (
+                stored.model_dump(exclude={"id"})
+                != issue.model_dump(exclude={"id"})
+            ):
+                raise SourceDataIntegrityError(
+                    "Quality issue changed without a rule version update."
+                )
+
+        return inserted
+
+    def list_quality_issues(
+        self,
+        import_id: int,
+        *,
+        rule_version: str = "1",
+    ) -> tuple[DataQualityIssue, ...]:
+        records = self._connection.execute(
+            """
+            SELECT q.*
+            FROM public.data_quality_issues q
+            JOIN public.source_rows r
+                ON r.id = q.source_row_id
+            WHERE r.import_id = %s
+              AND q.rule_version = %s
+            ORDER BY
+                r.sheet_name,
+                r.excel_row_number,
+                q.issue_type
+            """,
+            (import_id, rule_version),
+        ).fetchall()
+
+        return tuple(
+            self._map_quality_issue(record)
+            for record in records
+        )
+

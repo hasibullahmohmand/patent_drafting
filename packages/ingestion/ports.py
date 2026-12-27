@@ -6,6 +6,7 @@ from typing import Protocol, Self
 from uuid import UUID
 
 from packages.domain.raw_sources import (
+    DataQualityIssue,
     SourceImport,
     SourceImportAttempt,
     SourceRow,
@@ -76,6 +77,22 @@ class SourceRepository(Protocol):
         self,
         attempt_id: UUID,
     ) -> SourceImportAttempt | None:
+        ...
+
+    def insert_quality_issues(
+        self,
+        import_id: int,
+        issues: tuple[DataQualityIssue, ...],
+    ) -> int:
+        """Persist quality issues and return newly inserted count."""
+        ...
+    def list_quality_issues(
+        self,
+        import_id: int,
+        *,
+        rule_version: str = "1",
+    ) -> tuple[DataQualityIssue, ...]:
+        """Return quality issues for a source import."""
         ...
 
 
