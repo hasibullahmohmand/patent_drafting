@@ -4,7 +4,10 @@ from typing import Self
 
 from pydantic import model_validator
 
-from packages.domain.enums import ContextTermSourceKind
+from packages.domain.enums import (
+    ContextTermSourceKind,
+    SearchRepresentationType,
+)
 from packages.domain.raw_sources import (
     SHA256,
     NonEmptyString,
@@ -162,3 +165,77 @@ class CorporateContextTerm(RawSourceModel):
     @property
     def source_count(self) -> int:
         return len(self.source_row_ids)
+
+
+class SearchRepresentation(RawSourceModel):
+    """Versioned textual representation for retrieval."""
+
+    id: PositiveInteger | None = None
+
+    definition_id: PositiveInteger
+
+    representation_type: SearchRepresentationType
+
+    representation_version: NonEmptyString = "1"
+
+    search_text: NonEmptyString
+
+    representation_hash: SHA256
+
+    @model_validator(mode="after")
+    def validate_representation(self) -> Self:
+        if not self.search_text.strip():
+            raise ValueError(
+                "Search representation text cannot be blank."
+            )
+
+        if self.search_text != self.search_text.strip():
+            raise ValueError(
+                "Search text cannot contain surrounding whitespace."
+            )
+
+        if "\r" in self.search_text:
+            raise ValueError(
+                "Search text must use LF line endings."
+            )
+
+        if "\x00" in self.search_text:
+            raise ValueError(
+                "Search text cannot contain null characters."
+            )
+
+        if not self.representation_version.strip():
+            raise ValueError(
+                "Representation version cannot be blank."
+            )
+
+        if (
+            self.representation_version
+            != self.representation_version.strip()
+        ):
+            raise ValueError(
+                "Invalid representation version whitespace."
+            )
+
+        return self
+
+    @property
+    def character_count(self) -> int:
+        return len(self.search_text)
+
+    @property
+    def is_contextual(self) -> bool:
+        return (
+            self.representation_type
+            == SearchRepresentationType.CONTEXTUAL
+        )
+
+    @property
+    def identity(
+        self,
+    ) -> tuple[int, SearchRepresentationType, str]:
+        return (
+            self.definition_id,
+            self.representation_type,
+            self.representation_version,
+        )

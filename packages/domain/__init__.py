@@ -5,6 +5,7 @@ from packages.domain.corporate import (
     CorporateContextTerm,
     CorporateDefinition,
     CorporatePatentContext,
+    SearchRepresentation,
 )
 from packages.domain.elements import (
     TechnicalElement,
@@ -65,6 +66,7 @@ __all__ = [
     "LocalizationStatus",
     "MissingInformation",
     "RelationType",
+    "SearchRepresentation",
     "SourceDocument",
     "SourceReference",
     "SourceType",

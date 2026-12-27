@@ -9,7 +9,9 @@ from packages.domain.corporate import (
     CorporateContextTerm,
     CorporateDefinition,
     CorporatePatentContext,
+    SearchRepresentation,
 )
+from packages.domain.enums import SearchRepresentationType
 from packages.domain.raw_sources import (
     DataQualityIssue,
     SourceImport,
@@ -178,6 +180,45 @@ class CorporateKnowledgeRepository(Protocol):
         self,
         context_id: int,
     ) -> tuple[CorporateContextTerm, ...]:
+        ...
+
+    def insert_search_representations(
+        self,
+        context_id: int,
+        representations: tuple[SearchRepresentation, ...],
+    ) -> int:
+        ...
+
+    def get_search_representation(
+        self,
+        representation_id: int,
+    ) -> SearchRepresentation | None:
+        ...
+
+    def list_search_representations(
+        self,
+        source_import_id: int,
+        *,
+        representation_type: SearchRepresentationType | None = None,
+        representation_version: str = "1",
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        context_version: str = "1",
+        after_id: int = 0,
+        limit: int = 1000,
+    ) -> tuple[SearchRepresentation, ...]:
+        ...
+
+    def count_search_representations(
+        self,
+        source_import_id: int,
+        *,
+        representation_type: SearchRepresentationType | None = None,
+        representation_version: str = "1",
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        context_version: str = "1",
+    ) -> int:
         ...
 
 

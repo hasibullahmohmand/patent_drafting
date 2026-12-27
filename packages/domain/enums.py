@@ -144,3 +144,11 @@ class ContextTermSourceKind(StrEnum):
 
     ELEMENT_NAME = "element_name"
     CONTEXT_LIST = "context_list"
+
+
+class SearchRepresentationType(StrEnum):
+    """Supported corporate search representations."""
+
+    DEFINITION_ONLY = "A"
+    NAME_DEFINITION = "B"
+    CONTEXTUAL = "C"

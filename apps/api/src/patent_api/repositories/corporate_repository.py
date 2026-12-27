@@ -7,8 +7,12 @@ from packages.domain.corporate import (
     CorporateContextTerm,
     CorporateDefinition,
     CorporatePatentContext,
+    SearchRepresentation,
 )
-from packages.domain.enums import ContextTermSourceKind
+from packages.domain.enums import (
+    ContextTermSourceKind,
+    SearchRepresentationType,
+)
 from packages.ingestion.corporate_context import CONTEXT_VERSION
 from packages.ingestion.data_quality import RULE_VERSION
 from packages.ingestion.errors import SourceDataIntegrityError
@@ -17,6 +21,11 @@ from packages.ingestion.normalization import (
     normalize_search_key,
     normalize_source_file_name,
     normalize_text,
+)
+from packages.rag.representations import (
+    REPRESENTATION_VERSION,
+    SearchRepresentationBuilder,
+    calculate_representation_hash,
 )
 
 
@@ -750,3 +759,357 @@ class PostgresCorporateKnowledgeRepository:
                 self._map_term(record)
                 for record in cursor.fetchall()
             )
+
+    @staticmethod
+    def _map_search_representation(
+        row: dict,
+    ) -> SearchRepresentation:
+        data = dict(row)
+
+        data.pop("created_at", None)
+
+        return SearchRepresentation.model_validate(
+            data,
+            strict=False,
+        )
+
+    def _validate_search_representations(
+        self,
+        context_id: int,
+        representations: tuple[SearchRepresentation, ...],
+    ) -> None:
+        context = self._require_context(context_id)
+
+        if not representations:
+            return
+
+        definitions = self.list_definitions(context_id)
+        terms = self.list_context_terms(context_id)
+
+        expected_result = SearchRepresentationBuilder().build(
+            context=context,
+            definitions=definitions,
+            terms=terms,
+        )
+
+        expected_by_identity = {
+            item.identity: item
+            for item in expected_result.representations
+        }
+
+        seen_identities = set()
+
+        for representation in representations:
+            if representation.id is not None:
+                raise SourceDataIntegrityError(
+                    "Search representation is already persisted."
+                )
+
+            if (
+                representation.representation_version
+                != REPRESENTATION_VERSION
+            ):
+                raise SourceDataIntegrityError(
+                    "Unsupported representation version."
+                )
+
+            identity = representation.identity
+
+            if identity in seen_identities:
+                raise SourceDataIntegrityError(
+                    "Duplicate representation identity in input."
+                )
+
+            seen_identities.add(identity)
+
+            expected = expected_by_identity.get(identity)
+
+            if expected is None:
+                raise SourceDataIntegrityError(
+                    "Representation has no eligible definition "
+                    "in the requested context."
+                )
+
+            calculated_hash = calculate_representation_hash(
+                representation_type=(
+                    representation.representation_type
+                ),
+                representation_version=(
+                    representation.representation_version
+                ),
+                search_text=representation.search_text,
+            )
+
+            if (
+                calculated_hash
+                != representation.representation_hash
+            ):
+                raise SourceDataIntegrityError(
+                    "Search representation hash mismatch."
+                )
+
+            if (
+                representation.model_dump(exclude={"id"})
+                != expected.model_dump(exclude={"id"})
+            ):
+                raise SourceDataIntegrityError(
+                    "Search representation does not match "
+                    "its corporate source."
+                )
+
+    def insert_search_representations(
+        self,
+        context_id: int,
+        representations: tuple[SearchRepresentation, ...],
+    ) -> int:
+        self._validate_search_representations(
+            context_id,
+            representations,
+        )
+
+        inserted_count = 0
+
+        for representation in sorted(
+            representations,
+            key=lambda item: (
+                item.definition_id,
+                item.representation_type.value,
+                item.representation_version,
+            ),
+        ):
+            parameters = (
+                representation.definition_id,
+                representation.representation_type.value,
+                representation.representation_version,
+                representation.search_text,
+                representation.representation_hash,
+            )
+
+            row = self._connection.execute(
+                """
+                INSERT INTO corporate.search_representations (
+                    definition_id,
+                    representation_type,
+                    representation_version,
+                    search_text,
+                    representation_hash
+                )
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT ON CONSTRAINT
+                    search_representation_identity_key
+                DO NOTHING
+                RETURNING id
+                """,
+                parameters,
+            ).fetchone()
+
+            if row is not None:
+                inserted_count += 1
+                continue
+
+            existing_row = self._connection.execute(
+                """
+                SELECT *
+                FROM corporate.search_representations
+                WHERE definition_id = %s
+                    AND representation_type = %s
+                    AND representation_version = %s
+                """,
+                parameters[:3],
+            ).fetchone()
+
+            if existing_row is None:
+                raise SourceDataIntegrityError(
+                    "Conflicting search representation "
+                    "could not be retrieved."
+                )
+
+            existing = self._map_search_representation(
+                existing_row
+            )
+
+            self._assert_same_content(
+                existing,
+                representation,
+            )
+
+        return inserted_count
+
+    def get_search_representation(
+        self,
+        representation_id: int,
+    ) -> SearchRepresentation | None:
+        if representation_id <= 0:
+            raise ValueError(
+                "Representation ID must be positive."
+            )
+
+        row = self._connection.execute(
+            """
+            SELECT *
+            FROM corporate.search_representations
+            WHERE id = %s
+            """,
+            (representation_id,),
+        ).fetchone()
+
+        if row is None:
+            return None
+
+        return self._map_search_representation(row)
+
+    @staticmethod
+    def _search_representation_filters(
+        source_import_id: int,
+        *,
+        representation_type: SearchRepresentationType | None,
+        representation_version: str,
+        normalization_version: str,
+        quality_rule_version: str,
+        context_version: str,
+    ) -> tuple[str, tuple]:
+        if source_import_id <= 0:
+            raise ValueError(
+                "Source import ID must be positive."
+            )
+
+        versions = (
+            representation_version,
+            normalization_version,
+            quality_rule_version,
+            context_version,
+        )
+
+        if any(
+            not version or version != version.strip()
+            for version in versions
+        ):
+            raise ValueError(
+                "Invalid processing version."
+            )
+
+        query = """
+            FROM corporate.search_representations sr
+            JOIN corporate.definitions d
+                ON d.id = sr.definition_id
+            JOIN corporate.patent_contexts c
+                ON c.id = d.context_id
+            WHERE c.source_import_id = %s
+                AND sr.representation_version = %s
+                AND c.normalization_version = %s
+                AND c.quality_rule_version = %s
+                AND c.context_version = %s
+        """
+
+        parameters = (
+            source_import_id,
+            representation_version,
+            normalization_version,
+            quality_rule_version,
+            context_version,
+        )
+
+        if representation_type is not None:
+            if not isinstance(
+                representation_type,
+                SearchRepresentationType,
+            ):
+                raise ValueError(
+                    "Invalid representation type."
+                )
+
+            query += """
+                AND sr.representation_type = %s
+            """
+
+            parameters += (
+                representation_type.value,
+            )
+
+        return query, parameters
+
+    def list_search_representations(
+        self,
+        source_import_id: int,
+        *,
+        representation_type: SearchRepresentationType | None = None,
+        representation_version: str = "1",
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        context_version: str = "1",
+        after_id: int = 0,
+        limit: int = 1000,
+    ) -> tuple[SearchRepresentation, ...]:
+        if after_id < 0:
+            raise ValueError(
+                "Pagination cursor cannot be negative."
+            )
+
+        if not 1 <= limit <= 10000:
+            raise ValueError(
+                "Pagination limit must be between 1 and 10000."
+            )
+
+        filters, parameters = (
+            self._search_representation_filters(
+                source_import_id,
+                representation_type=representation_type,
+                representation_version=representation_version,
+                normalization_version=normalization_version,
+                quality_rule_version=quality_rule_version,
+                context_version=context_version,
+            )
+        )
+
+        query = (
+            "SELECT sr.* "
+            + filters
+            + """
+                AND sr.id > %s
+                ORDER BY sr.id
+                LIMIT %s
+            """
+        )
+
+        rows = self._connection.execute(
+            query,
+            (*parameters, after_id, limit),
+        ).fetchall()
+
+        return tuple(
+            self._map_search_representation(row)
+            for row in rows
+        )
+
+    def count_search_representations(
+        self,
+        source_import_id: int,
+        *,
+        representation_type: SearchRepresentationType | None = None,
+        representation_version: str = "1",
+        normalization_version: str = "1",
+        quality_rule_version: str = "1",
+        context_version: str = "1",
+    ) -> int:
+        filters, parameters = (
+            self._search_representation_filters(
+                source_import_id,
+                representation_type=representation_type,
+                representation_version=representation_version,
+                normalization_version=normalization_version,
+                quality_rule_version=quality_rule_version,
+                context_version=context_version,
+            )
+        )
+
+        row = self._connection.execute(
+            "SELECT COUNT(*) AS total " + filters,
+            parameters,
+        ).fetchone()
+
+        if row is None:
+            raise SourceDataIntegrityError(
+                "Search representation count query failed."
+            )
+
+        return int(row["total"])
