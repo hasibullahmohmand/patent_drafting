@@ -48,3 +48,40 @@ class InformationPriority(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     CRITICAL = "critical"
+
+
+class VisualType(StrEnum):
+    """Type of visual asset used in invention analysis."""
+
+    TECHNICAL_DRAWING = "technical_drawing"
+    PHOTOGRAPH = "photograph"
+    DIAGRAM = "diagram"
+    OTHER = "other"
+
+
+class LocalizationStatus(StrEnum):
+    """Status of an element localization attempt."""
+
+    LOCALIZED = "localized"
+    AMBIGUOUS = "ambiguous"
+    NOT_LOCALIZED = "not_localized"
+
+
+class InformationStatus(StrEnum):
+    """Resolution status of a missing information item."""
+
+    OPEN = "open"
+    ANSWERED = "answered"
+    RESOLVED = "resolved"
+    DISMISSED = "dismissed"
+
+
+class ConflictType(StrEnum):
+    """Type of inconsistency detected during invention analysis."""
+
+    TEXT_CONTRADICTION = "text_contradiction"
+    TEXT_VISUAL_MISMATCH = "text_visual_mismatch"
+    REFERENCE_MISMATCH = "reference_mismatch"
+    RELATION_MISMATCH = "relation_mismatch"
+    TERMINOLOGY_MISMATCH = "terminology_mismatch"
+    OTHER = "other"
