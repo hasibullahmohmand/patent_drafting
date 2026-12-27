@@ -1,0 +1,19 @@
+name: patent-drafting
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: patent_drafting
+      POSTGRES_USER: patent_app
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD gerekli}"
+    volumes:
+      - patent_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "patent_app", "-d", "patent_drafting"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  patent_pgdata:
