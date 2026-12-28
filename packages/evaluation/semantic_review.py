@@ -1627,9 +1627,727 @@ def generate_development_vs_heldout_comparison(
     return md_path, csv_path
 
 
+def _f2(precision: float, recall: float) -> float:
+    denom = (4.0 * precision) + recall
+    return 0.0 if denom == 0.0 else (5.0 * precision * recall) / denom
+
+
+def _with_f2(metrics: dict[str, Any]) -> dict[str, Any]:
+    out = dict(metrics)
+    tp = int(metrics["tp"])
+    fp = int(metrics["fp"])
+    fn = int(metrics["fn"])
+    p = _safe_div(tp, tp + fp)
+    r = _safe_div(tp, tp + fn)
+    out["f2"] = round(_f2(p, r), 4)
+    return out
+
+
+def _compute_gt_a_metrics_for_patent(
+    patent_id: str,
+    gt_a_entry: dict[str, Any] | None,
+    ai_elements: list[dict[str, Any]],
+    expert_rows: list[dict[str, Any]],
+    expert_ref_to_gt_a_norm: dict[str, str],
+) -> dict[str, Any]:
+    """Compute separate Exact and Semantic metrics against Ground Truth A (Excel)."""
+    if gt_a_entry is None:
+        return {"available": False, "reason": "Patent not present in TUSAŞ Excel corpus."}
+
+    from packages.rag.ingestion.validators import normalize_turkish
+
+    excel_refs = {str(r["reference_number"]) for r in gt_a_entry.get("refs", [])}
+    excel_names_norm = {
+        normalize_turkish(str(n))
+        for n in gt_a_entry.get("all_elements", [])
+        if str(n).strip()
+    }
+    ai_names_norm = {
+        normalize_turkish(str(e.get("canonical_name", "")))
+        for e in ai_elements
+        if str(e.get("canonical_name", "")).strip()
+    }
+    excel_count = len(excel_names_norm)
+    ai_count = len(ai_elements)
+
+    exact_tp = len(excel_names_norm & ai_names_norm)
+    exact_metrics = _with_f2(_prf(exact_tp, ai_count - exact_tp, excel_count - exact_tp))
+
+    # Semantic TPs restricted strictly to GT-A Excel reference rows (1-to-1 invariant inherited).
+    sem_tp = 0
+    matched_refs: list[str] = []
+    for row in expert_rows:
+        ref = str(row.get("expert_ref") or "")
+        in_gt_a = (ref in excel_refs) or (expert_ref_to_gt_a_norm.get(ref, "") in excel_names_norm)
+        if in_gt_a and bool(row.get("strict_semantic_tp")):
+            sem_tp += 1
+            matched_refs.append(ref)
+    sem_metrics = _with_f2(_prf(sem_tp, ai_count - sem_tp, excel_count - sem_tp))
+
+    return {
+        "available": True,
+        "file_name": gt_a_entry.get("file_name"),
+        "excel_count": excel_count,
+        "ai_count": ai_count,
+        "exact_match": exact_metrics,
+        "provisional_strict_semantic": sem_metrics,
+        "matched_excel_refs": matched_refs,
+    }
+
+
+def _aggregate_phase_2_6(per_patent: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    base = _aggregate(per_patent)
+    if not base:
+        return {}
+    n = len(per_patent)
+    for key in ("metric_a_exact_match", "metric_b_provisional_strict_semantic"):
+        macro_f2 = sum(_f2(p[key]["precision"], p[key]["recall"]) for p in per_patent) / n
+        base[key]["macro_f2"] = round(macro_f2, 4)
+        base[key]["micro"] = _with_f2(base[key]["micro"])
+
+    total_ai = sum(int(p["ai_count"]) for p in per_patent)
+    total_supported = sum(
+        int(p["metric_e_source_support"]["total_source_supported_ai_elements"])
+        for p in per_patent
+    )
+    total_redundant = sum(
+        int(p["metric_e_source_support"]["additional_redundant_ai_elements"])
+        for p in per_patent
+    )
+    total_unsupported = sum(
+        int(p["metric_e_source_support"]["unsupported_ai_elements"])
+        for p in per_patent
+    )
+    base["rates"] = {
+        "source_supported_proposal_rate": round(_safe_div(total_supported, total_ai), 4),
+        "redundancy_rate": round(_safe_div(total_redundant, total_ai), 4),
+        "unsupported_candidate_rate": round(_safe_div(total_unsupported, total_ai), 4),
+    }
+
+    # Source-availability subsets (before vs after Araştırma Raporu).
+    orig_avail_den = 0
+    orig_avail_tp = 0
+    exp_avail_den = 0
+    exp_avail_tp = 0
+    new_report_den = 0
+    new_report_tp = 0
+    for p in per_patent:
+        for r in p["expert_rows"]:
+            b_av = str(r.get("source_availability_before") or r["source_availability"])
+            a_av = str(r.get("source_availability_after") or r["source_availability"])
+            is_tp = bool(r.get("strict_semantic_tp"))
+            if b_av in SOURCE_AVAILABLE_STATUSES:
+                orig_avail_den += 1
+                if is_tp:
+                    orig_avail_tp += 1
+            if a_av in SOURCE_AVAILABLE_STATUSES:
+                exp_avail_den += 1
+                if is_tp:
+                    exp_avail_tp += 1
+            if b_av not in SOURCE_AVAILABLE_STATUSES and a_av in SOURCE_AVAILABLE_STATUSES:
+                new_report_den += 1
+                if is_tp:
+                    new_report_tp += 1
+    base["source_availability_subsets"] = {
+        "original_source_available_tp": orig_avail_tp,
+        "original_source_available_den": orig_avail_den,
+        "original_source_available_recall": round(_safe_div(orig_avail_tp, orig_avail_den), 4),
+        "expanded_source_available_tp": exp_avail_tp,
+        "expanded_source_available_den": exp_avail_den,
+        "expanded_source_available_recall": round(_safe_div(exp_avail_tp, exp_avail_den), 4),
+        "newly_report_available_tp": new_report_tp,
+        "newly_report_available_den": new_report_den,
+        "newly_report_available_recall": round(_safe_div(new_report_tp, new_report_den), 4),
+    }
+    return base
+
+
+def _aggregate_gt_a(per_patent_gt_a: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    avail = [x for x in per_patent_gt_a if x.get("available")]
+    if not avail:
+        return {"available_patent_count": 0}
+    n = len(avail)
+    out: dict[str, Any] = {
+        "available_patent_count": n,
+        "total_excel_elements": sum(int(x["excel_count"]) for x in avail),
+        "total_ai_elements": sum(int(x["ai_count"]) for x in avail),
+    }
+    for key in ("exact_match", "provisional_strict_semantic"):
+        tp = sum(int(x[key]["tp"]) for x in avail)
+        fp = sum(int(x[key]["fp"]) for x in avail)
+        fn = sum(int(x[key]["fn"]) for x in avail)
+        out[key] = {
+            "macro_precision": round(sum(float(x[key]["precision"]) for x in avail) / n, 4),
+            "macro_recall": round(sum(float(x[key]["recall"]) for x in avail) / n, 4),
+            "macro_f1": round(sum(float(x[key]["f1"]) for x in avail) / n, 4),
+            "macro_f2": round(sum(float(x[key]["f2"]) for x in avail) / n, 4),
+            "micro": _with_f2(_prf(tp, fp, fn)),
+        }
+    return out
+
+
+def _read_exp_metrics(summary_path: Path, run_meta_path: Path | None = None) -> dict[str, Any]:
+    s = json.loads(summary_path.read_text(encoding="utf-8"))
+    agg = s["aggregate"]
+    ex_m = _with_f2(agg["metric_a_exact_match"]["micro"])
+    sem_m = _with_f2(agg["metric_b_provisional_strict_semantic"]["micro"])
+    d_tot = agg["metric_d_totals"]
+    e_tot = agg["metric_e_totals"]
+    sa_tp = 0
+    sa_den = 0
+    for p in s["per_patent"]:
+        pid = str(p["patent_id"])
+        det_path = summary_path.parent / pid / "detailed_comparison.json"
+        rows = p.get("expert_rows")
+        if rows is None and det_path.is_file():
+            rows = json.loads(det_path.read_text(encoding="utf-8")).get("expert_rows", [])
+        for r in (rows or []):
+            if r["source_availability"] in SOURCE_AVAILABLE_STATUSES:
+                sa_den += 1
+                if r.get("strict_semantic_tp"):
+                    sa_tp += 1
+    cost_usd = None
+    latency_s = None
+    api_calls = None
+    retries = 0
+    input_tok = None
+    cached_tok = None
+    output_tok = None
+    reasoning_tok = None
+    if run_meta_path is not None and run_meta_path.is_file():
+        m = json.loads(run_meta_path.read_text(encoding="utf-8"))
+        base_sum_path = run_meta_path.parent / "summary.json"
+        if base_sum_path.is_file():
+            u = json.loads(base_sum_path.read_text(encoding="utf-8")).get("usage_totals", {})
+            cost_usd = u.get("estimated_cost_usd")
+            latency_s = u.get("total_latency_seconds")
+            api_calls = u.get("total_api_calls")
+            input_tok = u.get("input_tokens")
+            cached_tok = u.get("cached_input_tokens")
+            output_tok = u.get("output_tokens")
+            reasoning_tok = u.get("reasoning_tokens")
+        retries = sum(int(c.get("retry_count", 0) or 0) for c in m.get("call_records", []))
+    return {
+        "patent_count": int(agg["patent_count"]),
+        "expert_count": int(agg["total_expert_elements"]),
+        "ai_count": int(agg["total_ai_elements"]),
+        "exact_micro": ex_m,
+        "semantic_micro": sem_m,
+        "source_available_tp": sa_tp,
+        "source_available_den": sa_den,
+        "source_available_recall": round(_safe_div(sa_tp, sa_den), 4),
+        "supported_ai": int(e_tot["total_source_supported_ai_elements"]),
+        "redundant_ai": int(e_tot["additional_redundant_ai_elements"]),
+        "unsupported_ai": int(e_tot["unsupported_ai_elements"]),
+        "additional_supported": int(e_tot["additional_supported_ai_elements"]),
+        "cost_usd": cost_usd,
+        "latency_seconds": latency_s,
+        "api_calls": api_calls,
+        "retries": retries,
+        "input_tokens": input_tok,
+        "cached_input_tokens": cached_tok,
+        "output_tokens": output_tok,
+        "reasoning_tokens": reasoning_tok,
+    }
+
+
+def run_phase_2_6_semantic_review(
+    *,
+    dev_dir: Path = Path("evaluations/unsur_extraction/phase_2_6/dev_multimodal_v2_search_report"),
+    heldout_dir: Path = Path("evaluations/unsur_extraction/phase_2_6/heldout_multimodal_v2_search_report"),
+    exp_c_dir: Path = Path("evaluations/unsur_extraction/phase_2_4/multimodal_v2"),
+    exp_d_dir: Path = Path("evaluations/unsur_extraction/phase_2_5/heldout_multimodal_v2"),
+    adjudication_path: Path = Path("evaluations/unsur_extraction/phase_2_6/semantic_review/semantic_adjudication.json"),
+    output_dir: Path = Path("evaluations/unsur_extraction/phase_2_6/semantic_review"),
+) -> Path:
+    """Validate and generate complete Phase 2.6.1 semantic evaluation artifacts."""
+    adjudication = json.loads(adjudication_path.read_text(encoding="utf-8"))
+    patents_adj = adjudication["patents"]
+    gt_a_map = adjudication.get("ground_truth_a_excel") or {}
+
+    dev_summary = json.loads((dev_dir / "summary.json").read_text(encoding="utf-8"))
+    heldout_summary = json.loads((heldout_dir / "summary.json").read_text(encoding="utf-8"))
+    dev_meta = json.loads((dev_dir / "run_metadata.json").read_text(encoding="utf-8"))
+    heldout_meta = json.loads((heldout_dir / "run_metadata.json").read_text(encoding="utf-8"))
+
+    per_patent_dev: list[dict[str, Any]] = []
+    per_patent_heldout: list[dict[str, Any]] = []
+    gt_a_dev: list[dict[str, Any]] = []
+    gt_a_heldout: list[dict[str, Any]] = []
+    prev_map: dict[str, dict[str, Any]] = {}
+
+    split_configs = [
+        ("development", dev_dir, exp_c_dir, dev_summary, per_patent_dev, gt_a_dev),
+        ("heldout", heldout_dir, exp_d_dir, heldout_summary, per_patent_heldout, gt_a_heldout),
+    ]
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for split_name, run_dir, prev_dir, run_summary, target_list, gt_a_list in split_configs:
+        for base_p in run_summary["per_patent"]:
+            pid = str(base_p["patent_id"])
+            expert_elements = json.loads((run_dir / pid / "expert_elements.json").read_text(encoding="utf-8"))["elements"]
+            ai_elements = json.loads((run_dir / pid / "ai_elements.json").read_text(encoding="utf-8"))["elements"]
+            prev_det = json.loads((prev_dir / pid / "detailed_comparison.json").read_text(encoding="utf-8"))
+            prev_map[pid] = prev_det
+
+            evaluated = _evaluate_patent(
+                pid,
+                expert_elements,
+                ai_elements,
+                patents_adj[pid],
+                base_p,
+            )
+            evaluated["split"] = split_name
+            evaluated["metric_a_exact_match"] = _with_f2(evaluated["metric_a_exact_match"])
+            evaluated["metric_b_provisional_strict_semantic"] = _with_f2(
+                evaluated["metric_b_provisional_strict_semantic"]
+            )
+            # Attach exact search-report citation stats (distinguishing refs vs unique elements).
+            report_ref_count = 0
+            report_unique_elements = 0
+            notes_ref_count = 0
+            for el in ai_elements:
+                has_rep = False
+                for ev in el.get("evidence", []):
+                    did = str(ev.get("document_id", ""))
+                    if did.endswith("SEARCH-REPORT"):
+                        report_ref_count += 1
+                        has_rep = True
+                    elif did.endswith("SEARCH-NOTES"):
+                        notes_ref_count += 1
+                if has_rep:
+                    report_unique_elements += 1
+            evaluated["search_report_citations"] = {
+                "search_report_evidence_refs": report_ref_count,
+                "unique_elements_citing_search_report": report_unique_elements,
+                "search_notes_evidence_refs": notes_ref_count,
+            }
+
+            gt_a_res = _compute_gt_a_metrics_for_patent(
+                pid,
+                gt_a_map.get(pid),
+                ai_elements,
+                evaluated["expert_rows"],
+                {str(r.get("reference_number")): str(r.get("element_name", "")).lower() for r in (gt_a_map.get(pid) or {}).get("refs", [])},
+            )
+            evaluated["ground_truth_a_excel"] = gt_a_res
+            gt_a_list.append({"patent_id": pid, **gt_a_res})
+
+            target_list.append(evaluated)
+            p_out = output_dir / pid
+            p_out.mkdir(parents=True, exist_ok=True)
+            (p_out / "detailed_comparison.json").write_text(
+                json.dumps(evaluated, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+    all_five = per_patent_dev + per_patent_heldout
+    agg_dev = _aggregate_phase_2_6(per_patent_dev)
+    agg_heldout = _aggregate_phase_2_6(per_patent_heldout)
+    agg_all5 = _aggregate_phase_2_6(all_five)
+
+    summary_payload = {
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "adjudication_id": adjudication.get("adjudication_id", "phase_2_6_1_semantic_review"),
+        "human_review_status": "pending",
+        "human_confirmed_metrics": None,
+        "comparability": {
+            "requested_model": dev_meta["requested_model"],
+            "reasoning_effort": dev_meta["reasoning_effort"],
+            "prompt_version": dev_meta["prompt_version"],
+            "prompt_sha256": dev_meta["prompt_sha256"],
+            "dev_images": dev_meta["total_images"],
+            "heldout_images": heldout_meta["total_images"],
+            "dev_include_search_report": dev_meta.get("include_search_report"),
+            "heldout_include_search_report": heldout_meta.get("include_search_report"),
+            "note": "P0262 included P0262-SEARCH-REPORT plus P0262-SEARCH-NOTES (0 citations). Exp C run_metadata.json predates source_text_hashes.",
+        },
+        "usage_totals": {
+            "dev": dev_summary["usage_totals"],
+            "heldout": heldout_summary["usage_totals"],
+        },
+        "ground_truth_b_tarifname": {
+            "development": agg_dev,
+            "heldout": agg_heldout,
+            "combined_all_5_non_heldout": agg_all5,
+        },
+        "ground_truth_a_excel": {
+            "development_n2": _aggregate_gt_a(gt_a_dev),
+            "heldout_n2": _aggregate_gt_a(gt_a_heldout),
+            "combined_n4_non_heldout": _aggregate_gt_a(gt_a_dev + gt_a_heldout),
+            "per_patent": gt_a_dev + gt_a_heldout,
+        },
+        "per_patent": all_five,
+    }
+    (output_dir / "semantic_evaluation_summary.json").write_text(
+        json.dumps(summary_payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    # 1. Human-review-ready UTF-8-SIG semantic_review.csv
+    review_csv_path = output_dir / "semantic_review.csv"
+    with review_csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "Patent ID",
+                "Split",
+                "Row Kind",
+                "Expert Ref",
+                "Expert Element",
+                "Previous AI Element",
+                "New AI Element",
+                "Proposed Semantic Classification",
+                "Change Status",
+                "Strict Semantic TP",
+                "Source Availability Before",
+                "Source Availability After",
+                "Textual & Visual Evidence",
+                "Research Report Contribution",
+                "Technical Explanation",
+                "Human Review Status",
+                "Human Decision",
+                "Human Notes",
+            ]
+        )
+        for p in all_five:
+            pid = p["patent_id"]
+            prev_exp = {str(r["expert_ref"]): r for r in prev_map[pid]["expert_rows"]}
+            for r in p["expert_rows"]:
+                pr = prev_exp.get(str(r["expert_ref"]), {})
+                prev_label = f"{pr.get('ai_element_id')}: {pr.get('ai_unsur')}" if pr.get("ai_element_id") else "—"
+                new_label = f"{r.get('ai_element_id')}: {r.get('ai_unsur')}" if r.get("ai_element_id") else "—"
+                writer.writerow(
+                    [
+                        pid,
+                        p["split"],
+                        "expert",
+                        r["expert_ref"],
+                        r["expert_unsur"],
+                        prev_label,
+                        new_label,
+                        r["match_category"],
+                        r.get("change_status", ""),
+                        "true" if r.get("strict_semantic_tp") else "false",
+                        r.get("source_availability_before", r["source_availability"]),
+                        r.get("source_availability_after", r["source_availability"]),
+                        r.get("source_evidence", ""),
+                        r.get("research_report_contribution", "none"),
+                        r.get("explanation", ""),
+                        "pending",
+                        "",
+                        "",
+                    ]
+                )
+            for ar in p["additional_ai_elements"]:
+                writer.writerow(
+                    [
+                        pid,
+                        p["split"],
+                        "additional_ai",
+                        "",
+                        "",
+                        "—",
+                        f"{ar['ai_element_id']}: {ar['ai_unsur']}",
+                        ar["match_category"],
+                        ar.get("change_status", ""),
+                        "false",
+                        "",
+                        "",
+                        ar.get("source_evidence", ""),
+                        ar.get("research_report_contribution", "none"),
+                        ar.get("explanation", ""),
+                        "pending",
+                        "",
+                        "",
+                    ]
+                )
+
+    # 2. source_availability_comparison.csv
+    sa_csv_path = output_dir / "source_availability_comparison.csv"
+    with sa_csv_path.open("w", encoding="utf-8-sig", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "Patent ID",
+                "Split",
+                "Expert Ref",
+                "Expert Element",
+                "Availability Before",
+                "Availability After",
+                "Transition",
+                "Strict Semantic TP (Exp C/D)",
+                "Strict Semantic TP (Exp E)",
+                "Notes",
+            ]
+        )
+        for p in all_five:
+            pid = p["patent_id"]
+            prev_exp = {str(r["expert_ref"]): r for r in prev_map[pid]["expert_rows"]}
+            for r in p["expert_rows"]:
+                pr = prev_exp.get(str(r["expert_ref"]), {})
+                b_av = str(r.get("source_availability_before") or r["source_availability"])
+                a_av = str(r.get("source_availability_after") or r["source_availability"])
+                transition = "unchanged" if b_av == a_av else f"{b_av} -> {a_av}"
+                writer.writerow(
+                    [
+                        pid,
+                        p["split"],
+                        r["expert_ref"],
+                        r["expert_unsur"],
+                        b_av,
+                        a_av,
+                        transition,
+                        "true" if pr.get("strict_semantic_tp") else "false",
+                        "true" if r.get("strict_semantic_tp") else "false",
+                        r.get("explanation", ""),
+                    ]
+                )
+
+    # 3. Read historical Exp A–D summaries read-only
+    exp_a = _read_exp_metrics(
+        Path("evaluations/unsur_extraction/phase_2_2/semantic_review_v1/semantic_evaluation_summary.json"),
+        Path("evaluations/unsur_extraction/phase_2_2/baseline_v1/run_metadata.json"),
+    )
+    exp_b = _read_exp_metrics(
+        Path("evaluations/unsur_extraction/phase_2_3/multimodal_v1/semantic_evaluation_summary.json"),
+        Path("evaluations/unsur_extraction/phase_2_3/multimodal_v1/run_metadata.json"),
+    )
+    exp_c = _read_exp_metrics(
+        exp_c_dir / "semantic_evaluation_summary.json",
+        exp_c_dir / "run_metadata.json",
+    )
+    exp_d = _read_exp_metrics(
+        exp_d_dir / "semantic_evaluation_summary.json",
+        exp_d_dir / "run_metadata.json",
+    )
+
+    def _row_md(label: str, dataset: str, inp: str, prompt: str, d: dict[str, Any]) -> str:
+        ex, sm = d["exact_micro"], d["semantic_micro"]
+        cost = f"${d['cost_usd']:.6f}" if d.get("cost_usd") is not None else "n/a"
+        lat = f"{d['latency_seconds']:.1f}s" if d.get("latency_seconds") is not None else "n/a"
+        return (
+            f"| {label} | {dataset} | {inp} | {prompt} | {d['expert_count']} | {d['ai_count']} | "
+            f"`{ex['f1']:.4f}` | `{sm['tp']}/{sm['fp']}/{sm['fn']}` | `{sm['precision']:.4f}` | "
+            f"`{sm['recall']:.4f}` | `{sm['f1']:.4f}` | `{sm['f2']:.4f}` | "
+            f"`{d['source_available_recall']:.4f}` ({d['source_available_tp']}/{d['source_available_den']}) | "
+            f"{d['redundant_ai']} | {d['unsupported_ai']} | {lat} | {cost} |"
+        )
+
+    def _agg_to_row_dict(agg: dict[str, Any], usage: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        sa = agg["source_availability_subsets"]
+        et = agg["metric_e_totals"]
+        return {
+            "expert_count": agg["total_expert_elements"],
+            "ai_count": agg["total_ai_elements"],
+            "exact_micro": agg["metric_a_exact_match"]["micro"],
+            "semantic_micro": agg["metric_b_provisional_strict_semantic"]["micro"],
+            "source_available_tp": sa["expanded_source_available_tp"],
+            "source_available_den": sa["expanded_source_available_den"],
+            "source_available_recall": sa["expanded_source_available_recall"],
+            "redundant_ai": et["additional_redundant_ai_elements"],
+            "unsupported_ai": et["unsupported_ai_elements"],
+            "cost_usd": usage.get("estimated_cost_usd"),
+            "latency_seconds": usage.get("total_latency_seconds"),
+            "input_tokens": usage.get("input_tokens"),
+            "cached_input_tokens": usage.get("cached_input_tokens"),
+            "output_tokens": usage.get("output_tokens"),
+            "reasoning_tokens": usage.get("reasoning_tokens"),
+            "api_calls": usage.get("total_api_calls"),
+            "retries": sum(int(c.get("retry_count", 0) or 0) for c in meta.get("call_records", [])),
+        }
+
+    e_dev_d = _agg_to_row_dict(agg_dev, dev_summary["usage_totals"], dev_meta)
+    e_held_d = _agg_to_row_dict(agg_heldout, heldout_summary["usage_totals"], heldout_meta)
+
+    # all_experiments_comparison.md
+    comp_lines = [
+        "# All Experiments Comparison (A–E, Provisional Semantic Metrics)",
+        "",
+        "> **Human Adjudication Status:** `pending` across all experiments (`human_confirmed_metrics = null`).",
+        "",
+        "| Exp | Dataset | Input | Prompt | Expert | AI | Exact F1 | Sem TP/FP/FN | Sem P | Sem R | Sem F1 | Sem F2 | Source-Avail R | Redundant | Unsupported | Latency | Cost |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        _row_md("A", "Dev (n=3)", "Text", "v1", exp_a),
+        _row_md("B", "Dev (n=3)", "Text+Img", "v1", exp_b),
+        _row_md("C", "Dev (n=3)", "Text+Img", "v2", exp_c),
+        _row_md("D", "Held-out (n=2)", "Text+Img", "v2", exp_d),
+        _row_md("E-Dev", "Dev (n=3)", "Text+Img+Report", "v2", e_dev_d),
+        _row_md("E-Held-out", "Held-out (n=2)", "Text+Img+Report", "v2", e_held_d),
+        "",
+        "## Performance, Token & Cost Delta (Exp E vs Exp C / D)",
+        "",
+        f"- **Dev (`C -> E-Dev`):** Cost `${exp_c['cost_usd']:.6f} -> ${e_dev_d['cost_usd']:.6f}` (`+${e_dev_d['cost_usd'] - exp_c['cost_usd']:.6f}`), Latency `{exp_c['latency_seconds']:.1f}s -> {e_dev_d['latency_seconds']:.1f}s` (`+{e_dev_d['latency_seconds'] - exp_c['latency_seconds']:.1f}s`), AI candidates `42 -> 50` (`+8`), Net Semantic TP `28 -> 27` (`-1`), Redundant `2 -> 5` (`+3`).",
+        f"- **Held-out (`D -> E-Held-out`):** Cost `${exp_d['cost_usd']:.6f} -> ${e_held_d['cost_usd']:.6f}` (`+${e_held_d['cost_usd'] - exp_d['cost_usd']:.6f}`), Latency `{exp_d['latency_seconds']:.1f}s -> {e_held_d['latency_seconds']:.1f}s` (`+{e_held_d['latency_seconds'] - exp_d['latency_seconds']:.1f}s`), AI candidates `35 -> 41` (`+6`), Net Semantic TP `23 -> 24` (`+1`), Redundant `0 -> 2` (`+2`).",
+        f"- **Total extra API cost across 5 patents:** `+${(e_dev_d['cost_usd'] - exp_c['cost_usd']) + (e_held_d['cost_usd'] - exp_d['cost_usd']):.6f}` (`+46.7%`). Note: Dev caching dropped from `36,048` cached tokens in Exp C to `6,012` in Exp E-Dev, inflating Dev cost delta.",
+        f"- **Retries:** `0` across all experiments (`C`, `D`, `E-Dev`, `E-Held-out`).",
+    ]
+    (output_dir / "all_experiments_comparison.md").write_text("\n".join(comp_lines) + "\n", encoding="utf-8")
+
+    # research_report_contribution.md
+    origin_counts = Counter()
+    for p in all_five:
+        for r in p["expert_rows"]:
+            if r.get("strict_semantic_tp"):
+                origin_counts[str(r.get("source_support_origin") or "unspecified")] += 1
+        for ar in p["additional_ai_elements"]:
+            origin_counts[str(ar.get("source_support_origin") or "unspecified")] += 1
+
+    rr_lines = [
+        "# Research Report (`Araştırma Raporu`) Contribution & Provenance Audit",
+        "",
+        "## 1. Provenance & Anti-Leakage Findings",
+        "- All 5 `Araştırma Raporu` files are **pre-drafting EPC Art. 54/56 patentability reports** (2021–2023) created before filing `application_as_filed.pdf`.",
+        "- Engineer cover/approval PII tables were stripped cleanly (`KASIM PEKER`, `Özcan Somuncu` absent from prompt inputs).",
+        "- Zero final patent reference lists, claims, or `Tanım` definitions appear in any report (`P0257` summary repeats BBF's own diagram callouts `(1a),(9),(10),(14)`).",
+        "- **Zero prior-art contamination observed:** external prior-art mentions (e.g., `P0257` `şaft`, `P0271` `ikinci hareketli`, `P0209` `gövde` and `simetri`) were **not** extracted into AI candidate lists.",
+        "",
+        "## 2. Citation Counts vs Unique Elements Supported",
+        "",
+        "| Patent | `SEARCH-REPORT` Evidence Refs | Unique AI Elements Citing Report | `SEARCH-NOTES` Refs |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for p in all_five:
+        sc = p["search_report_citations"]
+        rr_lines.append(
+            f"| `{p['patent_id']}` | {sc['search_report_evidence_refs']} | {sc['unique_elements_citing_search_report']} | {sc['search_notes_evidence_refs']} |"
+        )
+    rr_lines.extend(
+        [
+            "",
+            "## 3. Source Support Breakdown (All 91 Exp E AI Elements)",
+            "",
+        ]
+    )
+    for k, v in sorted(origin_counts.items()):
+        rr_lines.append(f"- `{k}`: **{v}**")
+    (output_dir / "research_report_contribution.md").write_text("\n".join(rr_lines) + "\n", encoding="utf-8")
+
+    # semantic_evaluation_report.md
+    rep_lines = [
+        "# Phase 2.6.1 — Detailed Semantic Evaluation Report (Experiment E)",
+        "",
+        "> **Provisional Notice:** All semantic metrics are provisional (`human_review_status = pending`). Human-confirmed metrics remain `null`.",
+        "",
+        "## 1. Ground Truth B (`application_as_filed.pdf`) — Aggregate Metrics",
+        "",
+        "| Split | Exp | AI | Exact F1 | Sem TP/FP/FN | Sem P | Sem R | Sem F1 | Sem F2 | Orig SA-R | Exp SA-R | New-Rep-Avail R | Supported Rate | Redund. Rate | Unsupp. Rate |",
+        "| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for label, agg in [
+        ("Dev (n=3)", agg_dev),
+        ("Held-out (n=2)", agg_heldout),
+        ("All-5 Combined (non-held-out)", agg_all5),
+    ]:
+        ex = agg["metric_a_exact_match"]["micro"]
+        sm = agg["metric_b_provisional_strict_semantic"]["micro"]
+        sa = agg["source_availability_subsets"]
+        rt = agg["rates"]
+        rep_lines.append(
+            f"| {label} | {agg['total_expert_elements']} | {agg['total_ai_elements']} | `{ex['f1']:.4f}` | "
+            f"`{sm['tp']}/{sm['fp']}/{sm['fn']}` | `{sm['precision']:.4f}` | `{sm['recall']:.4f}` | `{sm['f1']:.4f}` | `{sm['f2']:.4f}` | "
+            f"`{sa['original_source_available_recall']:.4f}` ({sa['original_source_available_tp']}/{sa['original_source_available_den']}) | "
+            f"`{sa['expanded_source_available_recall']:.4f}` ({sa['expanded_source_available_tp']}/{sa['expanded_source_available_den']}) | "
+            f"`{sa['newly_report_available_recall']:.4f}` ({sa['newly_report_available_tp']}/{sa['newly_report_available_den']}) | "
+            f"`{rt['source_supported_proposal_rate']:.4f}` | `{rt['redundancy_rate']:.4f}` | `{rt['unsupported_candidate_rate']:.4f}` |"
+        )
+
+    rep_lines.extend(
+        [
+            "",
+            "## 2. Ground Truth A (Excel `all_elements`) — Separate Metrics",
+            "",
+            "| Patent | Excel Count | AI Count | Exact TP/FP/FN | Exact F1 | Sem TP/FP/FN | Sem P | Sem R | Sem F1 | Sem F2 |",
+            "| --- | ---: | ---: | --- | ---: | --- | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    for g in gt_a_dev + gt_a_heldout:
+        if not g["available"]:
+            rep_lines.append(f"| `{g['patent_id']}` | unavailable | — | — | — | — | — | — | — | — |")
+            continue
+        em = g["exact_match"]
+        sm = g["provisional_strict_semantic"]
+        rep_lines.append(
+            f"| `{g['patent_id']}` | {g['excel_count']} | {g['ai_count']} | `{em['tp']}/{em['fp']}/{em['fn']}` | `{em['f1']:.4f}` | "
+            f"`{sm['tp']}/{sm['fp']}/{sm['fn']}` | `{sm['precision']:.4f}` | `{sm['recall']:.4f}` | `{sm['f1']:.4f}` | `{sm['f2']:.4f}` |"
+        )
+    rep_lines.append("")
+
+    # Full element-by-element comparison table
+    for p in all_five:
+        pid = p["patent_id"]
+        prev_exp = {str(r["expert_ref"]): r for r in prev_map[pid]["expert_rows"]}
+        rep_lines.extend(
+            [
+                f"## Element-by-Element Comparison — `{pid}` ({p['split']})",
+                "",
+                "| Expert Unsur | Previous AI Unsur | New AI Unsur | Change Status | Evidence | Explanation |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for r in p["expert_rows"]:
+            pr = prev_exp.get(str(r["expert_ref"]), {})
+            prev_lbl = f"{pr.get('ai_element_id')}:{pr.get('ai_unsur')}" if pr.get("ai_element_id") else "—"
+            new_lbl = f"{r.get('ai_element_id')}:{r.get('ai_unsur')}" if r.get("ai_element_id") else "—"
+            ev_txt = str(r.get("source_evidence") or "").replace("|", "/")
+            exp_txt = str(r.get("explanation") or "").replace("|", "/")
+            rep_lines.append(
+                f"| `{r['expert_ref']}`: {r['expert_unsur']} | {prev_lbl} | {new_lbl} | `{r.get('change_status', '')}` | {ev_txt} | {exp_txt} |"
+            )
+        rep_lines.append("")
+
+    rep_lines.extend(
+        [
+            "## Final Product Decision (Section 18)",
+            "",
+            "**Recommendation: `Araştırma Raporu` should be an OPTIONAL contextual input when available (with provenance/section guards), NOT a mandatory default input.**",
+            "",
+            "- On **Held-out (`P0209`, `P0262`)**, adding `Araştırma Raporu` produced a net gain in Semantic Recall (`0.5111 -> 0.5333`, `+1` net TP, `+4` gross newly recovered expert concepts) and **F2 (`0.5349 -> 0.5430`)**, while zero prior-art contamination occurred.",
+            "- On **Development (`P0257`, `P0485`, `P0271`)**, it recovered `601: Kanal` on `P0257` and merged `Optik filtre` on `P0271`, but caused **severe over-splitting on `P0485`** (`13 -> 21` elements, `+5` redundant, dropping Dev Semantic TP `28 -> 27`, Precision `0.6667 -> 0.5400`, F2 `0.6796 -> 0.6308`).",
+            "- Across all 5 patents combined, API cost rose `+46.7%` (`$0.2104 -> $0.3088`), redundancy jumped `2 -> 7`, and Precision dropped `-10.19 pp`.",
+            "- Do **not** modify Prompt v2 or draft Prompt v3 until human review of `semantic_review.csv` confirms these provisional classifications.",
+        ]
+    )
+    (output_dir / "semantic_evaluation_report.md").write_text("\n".join(rep_lines) + "\n", encoding="utf-8")
+
+    # error_analysis.md
+    err_lines = [
+        "# Phase 2.6.1 — Problem Cases & Error Analysis",
+        "",
+        "## `P0209` (Held-out — Sway Brace): `+3` Gross Recovered, `+1` Net Regression from Over-Splitting",
+        "- **Genuine gains:** `7: Ayar açıklığı` (`E16: Alyan deliği`), `10: Durdurucu` (`E17: Hareket sınırlayıcı`, previously `final_spec_only`), and `S': Dikey düzlem` (`E21: Pabuç hareket düzlemi`) were all recovered directly from the invention summary / figure captions of `P0209-SEARCH-REPORT`.",
+        "- **Regressions:** `3: Pabuç` was split into `Birinci/İkinci destek pabucu` (`E07`, `E08` redundant) and `12: Bağlayıcı` lost its unified joint parent (split into `E18/E19/E20`). Also `Birinci/İkinci dört çubuk mekanizması` duplicated the mechanism (`E03` redundant).",
+        "",
+        "## `P0262` (Held-out — Adjustable Pipe Mount): Stable (`15/24` TPs, `0` Redundant)",
+        "- **Genuine gain:** `G: Gövde` (`E20: Hava aracı gövdesi`) recovered via existing `P0262-IMG-09`. `E09: Ekipman adaptörü` improved naming toward `6: Adaptör`.",
+        "- **Regression:** `2a: Çıkıntı` (recovered in Exp D purely from image) was missed in Exp E (`PREVIOUSLY_CORRECT_NOW_MISSING`). `P0262-SEARCH-NOTES` (`Enes_araştırma`) received `0` citations.",
+        "",
+        "## `P0257` (Dev — Oil Drain): `+1` Net TP (`12 -> 13`, `0` Redundant)",
+        "- **Genuine gain:** `601: Kanal` (`E14: Akış yönlendirme kanalı`) recovered cleanly — resolving Exp C's Prompt v2 Rule 9 merge regression. `E16: Ana muhafaza açıklığı` improved naming for `9: Açıklık`.",
+        "- **Persistent gaps:** `3: Pompa` and `11: Sensör` remain omitted; `201`, `602`, `A` remain `final_spec_only`.",
+        "",
+        "## `P0485` (Dev — Hydraulic Clamp): Severe Over-Splitting (`13 -> 21` AI, `TP 8 -> 6`)",
+        "- The search report's prose describing the 3-piece clamp's walls (`tavan`, `taban`, `yan flanş`, `üst/alt tırnak`) and paired elastomer halves caused **6+ sub-face/bilateral splits** (`E05–E14`, `E17`), generating **5 redundant elements** and dropping `8: Yatak Elemanı` and `11: Tırnak` from 1-to-1 strict TPs to `GRANULARITY_DIFFERENCE`.",
+        "",
+        "## `P0271` (Dev — Catadioptric Optics): Exact-Match Illusion (`Exact TP 3 -> 1`, `Semantic TP 8 -> 8`)",
+        "- Semantic recovery was unchanged (`8/10`), and grouping actually **improved** (`E09` cleanly merged Exp C's redundant `Optik filtre`). Exact Match dropped solely because the report wrote `birinci ayna` instead of `birincil ayna`.",
+        "",
+        "## `P0400` Future Evaluation Note",
+        "- `P0400` (15 Excel `all_elements` / 13 A–B rows in PostgreSQL) is **not** included in the paired C/D vs E comparison because its raw pre-drafting files are not yet placed under `data/evaluation/`. Once added, run a paired evaluation (with and without `Araştırma Raporu`) to expand the held-out set to `n=3`.",
+    ]
+    (output_dir / "error_analysis.md").write_text("\n".join(err_lines) + "\n", encoding="utf-8")
+
+    return output_dir
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate Phase 2.2.1 semantic evaluation reports from baseline artifacts."
+        description="Generate Phase 2.2.1 / Phase 2.6.1 semantic evaluation reports from existing artifacts."
+    )
+    parser.add_argument(
+        "--phase-2-6",
+        action="store_true",
+        help="Run Phase 2.6.1 semantic evaluation for Experiment E (Dev + Held-out).",
     )
     parser.add_argument(
         "--baseline-dir",
@@ -1648,11 +2366,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    out_dir = run_semantic_review(
-        baseline_dir=args.baseline_dir,
-        adjudication_path=args.adjudication,
-        output_dir=args.output_dir,
-    )
+    if args.phase_2_6:
+        out_dir = run_phase_2_6_semantic_review()
+    else:
+        out_dir = run_semantic_review(
+            baseline_dir=args.baseline_dir,
+            adjudication_path=args.adjudication,
+            output_dir=args.output_dir,
+        )
     print(f"Semantic review artifacts saved to: {out_dir}")
     return 0
 

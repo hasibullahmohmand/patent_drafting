@@ -57,3 +57,5 @@ flowchart LR
    - Curate additional held-out patents across **electrical, optical, electronic, and materials** domains before evaluating any Prompt `v3`.
    - Measure proposed user-study metrics (F2-score, expert acceptance rate, source-supported proposal rate, review time, manual additions, redundancy rate).
    - Evaluate private/on-premise LLM adapters (`Ollama` / `vLLM`) behind `StructuredChatModel` for fully air-gapped deployment.
+   - **Research report (`Araştırma Raporu`) over-splitting & wording drift:** Phase 2.6 / 2.6.1 showed zero prior-art contamination and genuine Held-out concept recovery (`+0.81 pp` F2), but also severe sub-face over-splitting on `P0485` (`13 → 21` elements, `+5` redundant). Keep `Araştırma Raporu` optional until human review confirms whether anti-splitting rules belong in Prompt `v3`.
+   - **Additional held-out patent (`P0400`):** Once raw pre-drafting files are placed under `data/evaluation/`, run paired evaluation (with and without `Araştırma Raporu`) to expand the held-out set to `n = 3`.

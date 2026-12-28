@@ -26,20 +26,27 @@ _TAG_T = f"{{{_W_NS}}}t"
 _TAG_TXBX = f"{{{_W_NS}}}txbxContent"
 _TAG_FALLBACK = f"{{{_MC_NS}}}Fallback"
 
-_FORBIDDEN_INPUT_MARKERS: tuple[str, ...] = (
+_ALWAYS_FORBIDDEN_INPUT_MARKERS: tuple[str, ...] = (
     "application_as_filed",
     "tarifname",
     "search_results",
-    "araştırma raporu",
-    "arastirma raporu",
-    "_raporu",
     "consolidated",
     "expert_elements",
     "expert_references",
     "pekill",
     "patent_images",
     "unsurlu",
+)
+
+_SEARCH_REPORT_MARKERS: tuple[str, ...] = (
+    "araştırma raporu",
+    "arastirma raporu",
+    "_raporu",
     "_enes_",
+)
+
+_FORBIDDEN_INPUT_MARKERS: tuple[str, ...] = (
+    _ALWAYS_FORBIDDEN_INPUT_MARKERS + _SEARCH_REPORT_MARKERS
 )
 
 _SIGNATURE_STOP_MARKERS: tuple[str, ...] = (
@@ -138,13 +145,27 @@ def load_dataset_manifest(manifest_path: Path | str) -> dict[str, Any]:
     return manifest
 
 
-def assert_allowed_model_input_path(path: Path | str) -> None:
-    """Raise ``ValueError`` if ``path`` looks like a target/post-drafting file."""
+def assert_allowed_model_input_path(
+    path: Path | str,
+    *,
+    allow_search_reports: bool = False,
+) -> None:
+    """Raise ``ValueError`` if ``path`` looks like a target/post-drafting file.
+
+    When ``allow_search_reports=True``, pre-drafting patentability search reports
+    (``Araştırma Raporu`` / ``_Raporu`` / ``_Enes_araştırma``) are permitted while
+    all final-filing, figure, and reference markers remain strictly blocked.
+    """
     candidate = str(path)
     normalized_slash = candidate.replace("\\", "/")
     norm_tr = normalize_turkish(normalized_slash)
     norm_ascii = normalized_slash.lower()
-    for marker in _FORBIDDEN_INPUT_MARKERS:
+    markers = (
+        _ALWAYS_FORBIDDEN_INPUT_MARKERS
+        if allow_search_reports
+        else _FORBIDDEN_INPUT_MARKERS
+    )
+    for marker in markers:
         if normalize_turkish(marker) in norm_tr or marker.lower() in norm_ascii:
             raise ValueError(
                 f"Data leakage blocked: {candidate!r} matches forbidden input marker {marker!r}."
@@ -262,6 +283,25 @@ def _extract_notes_text(path: Path | str) -> str:
     paragraphs = extract_docx_paragraphs(path)
     cleaned = [_mask_pii_line(line) for line in paragraphs if line.strip()]
     return "\n\n".join(cleaned)
+
+
+def extract_search_report_text(path: Path | str) -> str:
+    """Extract technical content from a pre-drafting ``Araştırma Raporu`` DOCX.
+
+    Strips the TUSAŞ cover/approval header table (engineer names, titles, dates)
+    by starting at the first ``ARAŞTIRMA RAPORU`` or ``YÖNETİCİ ÖZETİ`` heading
+    when present, and masks any email / national-ID patterns.
+    """
+    assert_allowed_model_input_path(path, allow_search_reports=True)
+    paragraphs = extract_docx_paragraphs(path)
+    start_idx = 0
+    for idx, para in enumerate(paragraphs):
+        norm = normalize_turkish(para)
+        if "araştırma raporu" in norm or "yönetici özeti" in norm:
+            start_idx = idx
+            break
+    selected = [_mask_pii_line(line) for line in paragraphs[start_idx:] if line.strip()]
+    return "\n\n".join(selected)
 
 
 def _find_patent_folder(eval_root: Path, patent_id: str) -> Path:
@@ -817,6 +857,7 @@ def load_patent_evaluation_case(
     *,
     eval_root: Path | str = Path("data/evaluation"),
     include_images: bool = False,
+    include_search_report: bool = False,
 ) -> PatentEvaluationCase:
     """Load strictly separated pre-drafting inputs and expert reference for one patent."""
     normalized_id = patent_id.strip().upper()
@@ -1045,6 +1086,48 @@ def load_patent_evaluation_case(
             "P0262 BBF PDF JPEGs (4), Q&A 3-step CAD montage (1), and raw unnumbered CATIA screenshots from Görseller-SSler (5) attached; AH-1-F prior-art hangar photos, near-duplicate 5.jpg/6.jpg, generic axis diagram, and .emf icons excluded."
             if include_images
             else "P0262 pre-drafting text loaded without images."
+        )
+
+    if include_search_report:
+        report_path = _find_matching_file(
+            folder,
+            lambda p: (
+                p.suffix.lower() == ".docx"
+                and "rapor" in normalize_turkish(p.name)
+                and "enes" not in normalize_turkish(p.name)
+            ),
+            f"{normalized_id} Araştırma Raporu docx",
+        )
+        attached_reports = [report_path.name]
+        source_docs.append(
+            SourceDocument(
+                document_id=f"{normalized_id}-SEARCH-REPORT",
+                document_type="search_report",
+                title="Araştırma Raporu (Pre-drafting patentability report)",
+                text=extract_search_report_text(report_path),
+                metadata={"file_name": report_path.name, "patent_id": normalized_id},
+                images=[],
+            )
+        )
+        if normalized_id == "P0262":
+            enes_path = _find_matching_file(
+                folder,
+                lambda p: p.suffix.lower() == ".docx" and "enes" in normalize_turkish(p.name),
+                "P0262 Enes ek araştırma docx",
+            )
+            attached_reports.append(enes_path.name)
+            source_docs.append(
+                SourceDocument(
+                    document_id=f"{normalized_id}-SEARCH-NOTES",
+                    document_type="search_report",
+                    title="Ek Araştırma ve Arama Stratejisi",
+                    text=extract_search_report_text(enes_path),
+                    metadata={"file_name": enes_path.name, "patent_id": normalized_id},
+                    images=[],
+                )
+            )
+        warnings.append(
+            f"Pre-drafting search report(s) attached (PII cover table stripped): {', '.join(attached_reports)}."
         )
 
     return PatentEvaluationCase(

@@ -168,6 +168,7 @@ def _render_markdown_report(
     prompt_sha256: str,
     modality: str,
     evaluation_type: str = "baseline_on_known_development_examples",
+    include_search_report: bool = False,
     failed_patents: Sequence[dict[str, str]] = (),
 ) -> str:
     if evaluation_type == "heldout_independent_evaluation":
@@ -190,6 +191,7 @@ def _render_markdown_report(
         "## Run Configuration",
         "",
         f"- **Modality:** `{modality}`",
+        f"- **Include Search Report (`Araştırma Raporu`):** `{include_search_report}`",
         f"- **Requested Model:** `{requested_model}`",
         f"- **Reasoning Effort:** `{reasoning_effort or 'default'}`",
         f"- **Prompt Version:** `{prompt_version}` (SHA-256: `{prompt_sha256}`)",
@@ -304,6 +306,7 @@ def write_evaluation_artifacts(
     reasoning_effort: str | None,
     prompt_version: str,
     multimodal: bool = False,
+    include_search_report: bool = False,
     evaluation_type: str = "baseline_on_known_development_examples",
     failed_patents: Sequence[dict[str, str]] = (),
 ) -> Path:
@@ -340,6 +343,7 @@ def write_evaluation_artifacts(
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "run_name": run_dir.name,
         "modality": modality,
+        "include_search_report": bool(include_search_report),
         "evaluation_type": evaluation_type,
         "requested_model": requested_model,
         "reasoning_effort": reasoning_effort,
@@ -373,6 +377,7 @@ def write_evaluation_artifacts(
 
     summary = {
         "modality": modality,
+        "include_search_report": bool(include_search_report),
         "evaluation_type": evaluation_type,
         "failed_patents": list(failed_patents),
         "aggregate": aggregate.to_dict(),
@@ -409,6 +414,7 @@ def write_evaluation_artifacts(
         prompt_sha256=prompt_sha256,
         modality=modality,
         evaluation_type=evaluation_type,
+        include_search_report=include_search_report,
         failed_patents=failed_patents,
     )
     (run_dir / "evaluation_report.md").write_text(report_md, encoding="utf-8")
@@ -500,6 +506,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--multimodal",
         action="store_true",
         help="Attach verified pre-drafting technical images from BBF and inventor notes.",
+    )
+    parser.add_argument(
+        "--include-search-report",
+        action="store_true",
+        help="Attach pre-drafting Araştırma Raporu (and P0262 Enes search notes) with cover PII stripped.",
     )
     parser.add_argument("--provider", default=None, help="Override LLM_PROVIDER.")
     parser.add_argument("--model", default=None, help="Override LLM_MODEL.")
@@ -604,6 +615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 patent_id,
                 eval_root=args.eval_root,
                 include_images=args.multimodal,
+                include_search_report=args.include_search_report,
             )
             outcome = evaluate_patent_case(
                 case,
@@ -628,6 +640,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         reasoning_effort=cfg.reasoning_effort,
         prompt_version=args.prompt_version,
         multimodal=args.multimodal,
+        include_search_report=args.include_search_report,
         evaluation_type=args.evaluation_type,
         failed_patents=failed_patents,
     )

@@ -123,3 +123,54 @@ Verified after Phase 2.5 (zero network calls in unit tests):
 | `tests/unit/graphs/` | **12 / 12** | LangGraph topology, intake validation, Turkish normalization, HITL `approve`/`revise`/`cancel` routing, inline overrides. |
 | `tests/unit/rag/` | **23 / 23** | Phase 1 regression checks (preprocessing, pgvector formatting, embedding bundles, repository idempotency). |
 | **Total** | **69 / 69** | Zero regressions introduced into Phase 1 infrastructure. |
+
+---
+
+## 7. Phase 2.6 / 2.6.1 — Experiment E (`Multimodal v2 + Araştırma Raporu`, Provisional)
+
+Controlled addition of pre-drafting EPC Art. 54/56 patentability search reports (`Araştırma Raporu`, cover PII tables stripped) using the **exact same frozen Prompt v2** (`SHA-256: 213129b7a319e8de7868d63cb3ba8774a3dc169b27283e792be3af2eb424bd10`), `gpt-6.1-terra` (`reasoning_effort=medium`), and identical pre-drafting images (`21` Dev, `12` Held-out). `P0262` additionally attached `P0262-SEARCH-NOTES` (`0` citations).
+
+> **Provisional Notice:** Human review remains **`pending`** (`human_confirmed_metrics = null`). Zero prior-art contamination was observed across all `31` search-report evidence references.
+
+### A. Ground Truth B (`application_as_filed.pdf`) — Experiments C/D vs. E
+
+| Metric | Exp C (Dev, no report) | Exp E-Dev (+report) | Exp D (Held-out, no report) | Exp E-Held-out (+report) | E All-5 Combined *(non-held-out)* |
+|---|---:|---:|---:|---:|---:|
+| Expert / AI Elements | `41 / 42` | `41 / 50` | `45 / 35` | `45 / 41` | `86 / 91` |
+| Exact Micro F1 | `0.1205` | `0.0659` | `0.1500` | `0.0698` | `0.0678` |
+| Semantic Micro TP / FP / FN | `28 / 14 / 13` | `27 / 23 / 14` | `23 / 12 / 22` | `24 / 17 / 21` | `51 / 40 / 35` |
+| Semantic Micro Precision | `0.6667` | `0.5400` | `0.6571` | `0.5854` | `0.5604` |
+| Semantic Micro Recall | `0.6829` | `0.6585` | `0.5111` | **`0.5333`** | `0.5930` |
+| Semantic Micro F1 | `0.6747` | `0.5934` | `0.5750` | `0.5581` | `0.5763` |
+| Semantic Micro F2 | `0.6796` | `0.6308` | `0.5349` | **`0.5430`** | `0.5862` |
+| Original Source-Avail Recall | `0.7368` (`28/38`) | `0.7105` (`27/38`) | `0.7188` (`23/32`) | `0.7188` (`23/32`) | `0.7143` (`50/70`) |
+| Expanded Source-Avail Recall | `0.7368` (`28/38`) | `0.7105` (`27/38`) | `0.7188` (`23/32`) | **`0.7273` (`24/33`)** | `0.7183` (`51/71`) |
+| Newly Report-Available Recall | `n/a` | `0.0000` (`0/0`) | `n/a` | `1.0000` (`1/1`) | `1.0000` (`1/1`) |
+| Redundant / Unsupported AI | `2 / 0` | `5 / 0` | `0 / 0` | `2 / 0` | `7 / 0` |
+| Total Latency (s) | `205.0` | `240.0` | `139.4` | `170.3` | `410.3` |
+| Estimated Cost (USD) | `$0.118092` | `$0.183883` | `$0.092329` | `$0.124888` | `$0.308771` |
+
+*(Combined extra API cost across all 5 patents vs. C+D: `+$0.098349`, `+46.7%`, partially driven by lower Dev prompt-prefix caching: `36,048 → 6,012` cached tokens. `0` retries and `0` validation failures.)*
+
+### B. Ground Truth A (Excel `all_elements`) — Separate Metrics (Exp E)
+
+`P0271` is unavailable in the TUSAŞ Excel corpus. Discrepancies vs. Ground Truth B stem from top-level invention names (`P0257`: 19 vs. 20, `P0485`: 10 vs. 11, `P0209`: 19 vs. 21) and drafting sub-labels/angles (`P0262`: 17 vs. 24).
+
+| Patent | Excel Count | AI Count | Exact TP / FP / FN | Exact F1 | Sem TP / FP / FN *(prov.)* | Sem P | Sem R | Sem F1 | Sem F2 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `P0257` | `19` | `20` | `1 / 19 / 18` | `0.0513` | `12 / 8 / 7` | `0.6000` | `0.6316` | `0.6154` | `0.6250` |
+| `P0485` | `10` | `21` | `1 / 20 / 9` | `0.0645` | `5 / 16 / 5` | `0.2381` | `0.5000` | `0.3226` | `0.4098` |
+| `P0271` | *unavailable* | — | — | — | — | — | — | — | — |
+| `P0209` | `19` | `21` | `1 / 20 / 18` | `0.0500` | `7 / 14 / 12` | `0.3333` | `0.3684` | `0.3500` | `0.3608` |
+| `P0262` | `17` | `20` | `2 / 18 / 15` | `0.1081` | `13 / 7 / 4` | `0.6500` | `0.7647` | `0.7027` | `0.7386` |
+
+### C. Product Decision on `Araştırma Raporu`
+
+**Recommendation: Optional contextual input when available (with provenance & section guards), NOT mandatory by default.**
+- It recovered genuine missing concepts on Held-out (`P0209`: hex tool opening, structural stopper, vertical motion plane; `P0262`: body context via CAD image; `P0257`: guide channel), raising Held-out F2 (`0.5349 → 0.5430`) with zero prior-art contamination.
+- However, detailed prose on component faces/halves triggered severe over-splitting on `P0485` (`13 → 21` AI elements, `+5` redundant), dropping Dev F2 (`0.6796 → 0.6308`), combined Precision (`-10.19 pp`), and raising API cost (`+46.7%`).
+- Prompt `v3` design is intentionally deferred until human adjudication of the Phase 2.6.1 CSVs completes.
+
+### D. Future Evaluation Candidate (`P0400`)
+
+`P0400` (`15` Excel `all_elements`, `13` A/B rows) is **excluded** from the paired C/D vs. E comparison because its raw pre-drafting source files are not yet placed under `data/evaluation/`. It should be run as a paired before/after case once verified.

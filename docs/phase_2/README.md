@@ -34,6 +34,8 @@ All real runs used **`gpt-6.1-terra`** (`reasoning_effort=medium`, Responses API
 | **B** (Phase 2.3) | Dev (`3`) | `v1` | Text + 21 imgs | 41 / 45 | `0.0930` | `0.6279` | `0.6459` | `0.7105` (`27/38`) | 6 / 0 | `$0.145478` |
 | **C** (Phase 2.4) | Dev (`3`) | `v2` | Text + 21 imgs | 41 / 42 | `0.1205` | `0.6747` | `0.6796` | `0.7368` (`28/38`) | 2 / 0 | `$0.118092` |
 | **D** (Phase 2.5) | **Held-out (`2`)** | `v2` (frozen) | Text + 12 imgs | 45 / 35 | **`0.1500`** | `0.5750` | `0.5349` | **`0.7188` (`23/32`)** | **0 / 0** | `$0.092329` |
+| **E-Dev** (Phase 2.6 / 2.6.1) | Dev (`3`) | `v2` (frozen) | Text + 21 imgs + Report | 41 / 50 | `0.0659` | `0.5934` | `0.6308` | `0.7105` (`27/38`) | `5 / 0` | `$0.183883` |
+| **E-Held-out** (Phase 2.6 / 2.6.1) | **Held-out (`2`)** | `v2` (frozen) | Text + 12 imgs + Report | 45 / 41 | `0.0698` | `0.5581` | **`0.5430`** | **`0.7273` (`24/33`)** | `2 / 0` | `$0.124888` |
 
 \* For Experiment A (text-only), text-available Recall is `0.6000` (`21/35`), while all-source-available Recall (including 3 `image_only` elements) is `0.5526` (`21/38`). See [evaluation_results.md](evaluation_results.md) for full denominators and macro/per-patent breakdowns.
 
