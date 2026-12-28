@@ -31,10 +31,12 @@ BUNDLE_FORMAT = "patent_rag_embeddings_v1"
 RUNTIME_PACKAGE_FILES: tuple[str, ...] = (
     "packages/models/embeddings/__init__.py",
     "packages/models/embeddings/base.py",
+    "packages/models/embeddings/config.py",
     "packages/models/embeddings/embeddinggemma.py",
     "packages/models/embeddings/factory.py",
     "packages/models/embeddings/patentsberta.py",
     "packages/models/embeddings/qwen.py",
+    "packages/models/embeddings/remote_provider.py",
     "packages/rag/ingestion/excel_loader.py",
     "packages/rag/ingestion/validators.py",
     "packages/rag/ingestion/text_builder.py",

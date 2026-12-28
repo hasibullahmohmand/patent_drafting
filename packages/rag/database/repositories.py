@@ -652,32 +652,71 @@ def search_similar_patents_knn(
     representation_id: int,
     query_vector: Sequence[float],
     top_k: int = 10,
+    patent_ids: Sequence[int] | None = None,
+    exclude_patent_ids: Sequence[int] | None = None,
 ) -> list[dict[str, Any]]:
     """Run Exact KNN cosine-distance search on ``patent_embeddings`` with deterministic ties."""
     if top_k <= 0:
         raise ValueError(f"top_k must be positive, got {top_k}.")
     vec_literal = format_pgvector(query_vector)
-    cur.execute(
-        """
-        SELECT
-            p.id,
-            p.patent_code,
-            p.file_name,
-            p.title,
-            p.all_elements,
-            p.all_elements_source,
-            pe.embedded_text,
-            (pe.embedding <=> %s::vector) AS cosine_distance,
-            (1.0 - (pe.embedding <=> %s::vector)) AS cosine_similarity
-        FROM patent_embeddings pe
-        JOIN patents p ON p.id = pe.patent_id
-        WHERE pe.model_id = %s
-          AND pe.representation_id = %s
-        ORDER BY cosine_distance ASC, p.id ASC
-        LIMIT %s;
-        """,
-        (vec_literal, vec_literal, int(model_id), int(representation_id), int(top_k)),
-    )
+    if patent_ids is None and exclude_patent_ids is None:
+        cur.execute(
+            """
+            SELECT
+                p.id,
+                p.patent_code,
+                p.file_name,
+                p.title,
+                p.all_elements,
+                p.all_elements_source,
+                pe.embedded_text,
+                (pe.embedding <=> %s::vector) AS cosine_distance,
+                (1.0 - (pe.embedding <=> %s::vector)) AS cosine_similarity
+            FROM patent_embeddings pe
+            JOIN patents p ON p.id = pe.patent_id
+            WHERE pe.model_id = %s
+              AND pe.representation_id = %s
+            ORDER BY cosine_distance ASC, p.id ASC
+            LIMIT %s;
+            """,
+            (vec_literal, vec_literal, int(model_id), int(representation_id), int(top_k)),
+        )
+    else:
+        where_parts = ["pe.model_id = %s", "pe.representation_id = %s"]
+        params: list[Any] = [vec_literal, vec_literal, int(model_id), int(representation_id)]
+        if patent_ids is not None:
+            include_ids = [int(pid) for pid in dict.fromkeys(patent_ids)]
+            if not include_ids:
+                return []
+            where_parts.append("p.id = ANY(%s)")
+            params.append(include_ids)
+        if exclude_patent_ids is not None:
+            excluded_ids = [int(pid) for pid in dict.fromkeys(exclude_patent_ids)]
+            if excluded_ids:
+                where_parts.append("NOT (p.id = ANY(%s))")
+                params.append(excluded_ids)
+        params.append(int(top_k))
+        where_sql = " AND ".join(where_parts)
+        cur.execute(
+            f"""
+            SELECT
+                p.id,
+                p.patent_code,
+                p.file_name,
+                p.title,
+                p.all_elements,
+                p.all_elements_source,
+                pe.embedded_text,
+                (pe.embedding <=> %s::vector) AS cosine_distance,
+                (1.0 - (pe.embedding <=> %s::vector)) AS cosine_similarity
+            FROM patent_embeddings pe
+            JOIN patents p ON p.id = pe.patent_id
+            WHERE {where_sql}
+            ORDER BY cosine_distance ASC, p.id ASC
+            LIMIT %s;
+            """,
+            tuple(params),
+        )
     return [
         {
             "patent_id": int(row[0]),
@@ -692,3 +731,271 @@ def search_similar_patents_knn(
         }
         for row in cur.fetchall()
     ]
+
+
+def search_similar_elements_knn(
+    cur: Any,
+    *,
+    model_id: int,
+    representation_id: int,
+    query_vector: Sequence[float],
+    top_k: int = 10,
+    patent_ids: Sequence[int] | None = None,
+    exclude_patent_ids: Sequence[int] | None = None,
+    exclude_element_ids: Sequence[int] | None = None,
+    deduplicate_by_element: bool = True,
+) -> list[dict[str, Any]]:
+    """Run Exact KNN cosine-distance search on ``definition_embeddings``.
+
+    When ``deduplicate_by_element`` is ``True`` (default), distinct
+    ``patent_elements`` rows are ranked by their minimum cosine distance and
+    all stored ``element_definitions`` rows for each element are attached as
+    metadata. Optional ``exclude_patent_ids`` and ``exclude_element_ids``
+    filters prevent self-retrieval bias in cross-patent element benchmarks.
+    """
+    if top_k <= 0:
+        raise ValueError(f"top_k must be positive, got {top_k}.")
+    vec_literal = format_pgvector(query_vector)
+    filter_parts: list[str] = []
+    filter_params: list[Any] = []
+    if patent_ids is not None:
+        include_ids = [int(pid) for pid in dict.fromkeys(patent_ids)]
+        if not include_ids:
+            return []
+        filter_parts.append("p.id = ANY(%s)")
+        filter_params.append(include_ids)
+    if exclude_patent_ids is not None:
+        excluded_pids = [int(pid) for pid in dict.fromkeys(exclude_patent_ids)]
+        if excluded_pids:
+            filter_parts.append("NOT (p.id = ANY(%s))")
+            filter_params.append(excluded_pids)
+    if exclude_element_ids is not None:
+        excluded_eids = [int(eid) for eid in dict.fromkeys(exclude_element_ids)]
+        if excluded_eids:
+            filter_parts.append("NOT (pe.id = ANY(%s))")
+            filter_params.append(excluded_eids)
+    filter_sql = (" AND " + " AND ".join(filter_parts)) if filter_parts else ""
+
+    if deduplicate_by_element:
+        cur.execute(
+            f"""
+            WITH ranked AS (
+                SELECT DISTINCT ON (pe.id)
+                    pe.id AS element_id,
+                    pe.element_name,
+                    pe.reference_number,
+                    p.id AS patent_id,
+                    p.patent_code,
+                    p.file_name,
+                    p.title,
+                    de.definition_id,
+                    de.embedded_text,
+                    (de.embedding <=> %s::vector) AS cosine_distance,
+                    (1.0 - (de.embedding <=> %s::vector)) AS cosine_similarity
+                FROM definition_embeddings de
+                JOIN element_definitions ed ON ed.id = de.definition_id
+                JOIN patent_elements pe ON pe.id = ed.element_id
+                JOIN patents p ON p.id = pe.patent_id
+                WHERE de.model_id = %s
+                  AND de.representation_id = %s
+                  {filter_sql}
+                ORDER BY pe.id ASC, cosine_distance ASC, de.definition_id ASC
+            )
+            SELECT
+                element_id,
+                element_name,
+                reference_number,
+                patent_id,
+                patent_code,
+                file_name,
+                title,
+                definition_id,
+                embedded_text,
+                cosine_distance,
+                cosine_similarity
+            FROM ranked
+            ORDER BY cosine_distance ASC, element_id ASC
+            LIMIT %s;
+            """,
+            tuple(
+                [vec_literal, vec_literal, int(model_id), int(representation_id), *filter_params, int(top_k)]
+            ),
+        )
+        ranked_rows = cur.fetchall()
+        if not ranked_rows:
+            return []
+        element_ids = [int(row[0]) for row in ranked_rows]
+        cur.execute(
+            """
+            SELECT
+                element_id,
+                id,
+                definition,
+                source_position,
+                source_rows,
+                source_provenance
+            FROM element_definitions
+            WHERE element_id = ANY(%s)
+            ORDER BY element_id ASC, id ASC;
+            """,
+            (element_ids,),
+        )
+        defs_by_element: dict[int, list[dict[str, Any]]] = {}
+        for drow in cur.fetchall():
+            eid = int(drow[0])
+            defs_by_element.setdefault(eid, []).append(
+                {
+                    "definition_id": int(drow[1]),
+                    "definition": str(drow[2]),
+                    "source_position": str(drow[3]) if drow[3] is not None else None,
+                    "source_rows": [int(x) for x in (drow[4] or ())],
+                    "source_provenance": drow[5] if isinstance(drow[5], list) else [],
+                }
+            )
+        return [
+            {
+                "element_id": int(row[0]),
+                "element_name": str(row[1]),
+                "reference_number": str(row[2]),
+                "patent_id": int(row[3]),
+                "patent_code": str(row[4]),
+                "file_name": str(row[5]),
+                "title": str(row[6]) if row[6] is not None else None,
+                "matched_definition_id": int(row[7]),
+                "embedded_text": str(row[8]),
+                "cosine_distance": float(row[9]),
+                "cosine_similarity": float(row[10]),
+                "definitions": defs_by_element.get(int(row[0]), []),
+            }
+            for row in ranked_rows
+        ]
+
+    cur.execute(
+        f"""
+        SELECT
+            pe.id AS element_id,
+            pe.element_name,
+            pe.reference_number,
+            p.id AS patent_id,
+            p.patent_code,
+            p.file_name,
+            p.title,
+            ed.id AS definition_id,
+            de.embedded_text,
+            (de.embedding <=> %s::vector) AS cosine_distance,
+            (1.0 - (de.embedding <=> %s::vector)) AS cosine_similarity,
+            ed.definition,
+            ed.source_position,
+            ed.source_rows,
+            ed.source_provenance
+        FROM definition_embeddings de
+        JOIN element_definitions ed ON ed.id = de.definition_id
+        JOIN patent_elements pe ON pe.id = ed.element_id
+        JOIN patents p ON p.id = pe.patent_id
+        WHERE de.model_id = %s
+          AND de.representation_id = %s
+          {filter_sql}
+        ORDER BY cosine_distance ASC, ed.id ASC
+        LIMIT %s;
+        """,
+        tuple(
+            [vec_literal, vec_literal, int(model_id), int(representation_id), *filter_params, int(top_k)]
+        ),
+    )
+    return [
+        {
+            "element_id": int(row[0]),
+            "element_name": str(row[1]),
+            "reference_number": str(row[2]),
+            "patent_id": int(row[3]),
+            "patent_code": str(row[4]),
+            "file_name": str(row[5]),
+            "title": str(row[6]) if row[6] is not None else None,
+            "matched_definition_id": int(row[7]),
+            "embedded_text": str(row[8]),
+            "cosine_distance": float(row[9]),
+            "cosine_similarity": float(row[10]),
+            "definitions": [
+                {
+                    "definition_id": int(row[7]),
+                    "definition": str(row[11]),
+                    "source_position": str(row[12]) if row[12] is not None else None,
+                    "source_rows": [int(x) for x in (row[13] or ())],
+                    "source_provenance": row[14] if isinstance(row[14], list) else [],
+                }
+            ],
+        }
+        for row in cur.fetchall()
+    ]
+
+
+def fetch_stored_embedding_samples(
+    cur: Any,
+    *,
+    model_id: int,
+    representation_id: int,
+    scope: str,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Fetch a read-only sample of stored embeddings and exact ``embedded_text``."""
+    if limit <= 0:
+        raise ValueError(f"limit must be positive, got {limit}.")
+    if scope == "patent":
+        cur.execute(
+            """
+            SELECT
+                pe.patent_id,
+                p.patent_code,
+                p.file_name,
+                pe.embedded_text,
+                pe.embedding::text
+            FROM patent_embeddings pe
+            JOIN patents p ON p.id = pe.patent_id
+            WHERE pe.model_id = %s
+              AND pe.representation_id = %s
+            ORDER BY pe.patent_id ASC
+            LIMIT %s;
+            """,
+            (int(model_id), int(representation_id), int(limit)),
+        )
+        return [
+            {
+                "entity_id": int(row[0]),
+                "patent_code": str(row[1]),
+                "file_name": str(row[2]),
+                "embedded_text": str(row[3]),
+                "vector": [float(x) for x in json.loads(str(row[4]))],
+            }
+            for row in cur.fetchall()
+        ]
+    if scope == "definition":
+        cur.execute(
+            """
+            SELECT
+                de.definition_id,
+                p.patent_code,
+                pe.element_name,
+                de.embedded_text,
+                de.embedding::text
+            FROM definition_embeddings de
+            JOIN element_definitions ed ON ed.id = de.definition_id
+            JOIN patent_elements pe ON pe.id = ed.element_id
+            JOIN patents p ON p.id = pe.patent_id
+            WHERE de.model_id = %s
+              AND de.representation_id = %s
+            ORDER BY de.definition_id ASC
+            LIMIT %s;
+            """,
+            (int(model_id), int(representation_id), int(limit)),
+        )
+        return [
+            {
+                "entity_id": int(row[0]),
+                "patent_code": str(row[1]),
+                "element_name": str(row[2]),
+                "embedded_text": str(row[3]),
+                "vector": [float(x) for x in json.loads(str(row[4]))],
+            }
+            for row in cur.fetchall()
+        ]
+    raise ValueError(f"Unsupported embedding scope {scope!r}; expected 'patent' or 'definition'.")

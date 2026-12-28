@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from packages.models.embeddings.base import BaseEmbedder, EmbeddingModelSpec
+from packages.models.embeddings.config import (
+    EmbeddingConfig,
+    load_embedding_config,
+)
 from packages.models.embeddings.embeddinggemma import (
     EMBEDDINGGEMMA_2_HF,
     EMBEDDINGGEMMA_2_HF_FP32,
@@ -91,9 +95,27 @@ def list_model_specs(*, comparison_only: bool = False) -> list[EmbeddingModelSpe
     return list(MODEL_REGISTRY.values())
 
 
+def create_embedding_provider(
+    config: EmbeddingConfig | None = None,
+) -> "RemoteEmbeddingProvider":
+    """Create the configured provider-independent embedding facade."""
+    from packages.models.embeddings.remote_provider import RemoteEmbeddingProvider
+
+    resolved = config if config is not None else load_embedding_config(require_base_url=True)
+    provider = resolved.provider.strip().lower()
+    if provider == "remote_http":
+        return RemoteEmbeddingProvider(resolved)
+    raise NotImplementedError(
+        f"Embedding provider {resolved.provider!r} is not implemented. "
+        "Supported providers: 'remote_http'."
+    )
+
+
 def create_embedder(
     model_key: str,
     *,
+    provider: str | None = None,
+    config: EmbeddingConfig | None = None,
     base_url: str | None = None,
     device: str | None = None,
     timeout_seconds: float = 120.0,
@@ -101,6 +123,20 @@ def create_embedder(
 ) -> BaseEmbedder:
     """Instantiate the concrete embedder for a registered ``model_key``."""
     spec = get_model_spec(model_key)
+
+    resolved_provider = (provider or (config.provider if config is not None else "")).strip().lower()
+    if resolved_provider == "remote_http":
+        resolved_cfg = (
+            config
+            if config is not None
+            else load_embedding_config(require_base_url=True)
+        )
+        return create_embedding_provider(resolved_cfg).get_embedder(model_key)
+    if resolved_provider:
+        raise NotImplementedError(
+            f"Embedding provider {resolved_provider!r} is not implemented. "
+            "Supported providers: 'remote_http'."
+        )
 
     if model_key == "qwen3-embedding-0.6b":
         return Qwen3OllamaEmbedder(spec, base_url=base_url, timeout_seconds=timeout_seconds)

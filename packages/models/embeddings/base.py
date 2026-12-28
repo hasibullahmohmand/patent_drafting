@@ -13,6 +13,26 @@ from urllib import error as urllib_error
 from urllib import request as urllib_request
 
 
+class EmbeddingServiceError(RuntimeError):
+    """Base error raised by embedding inference providers."""
+
+
+class EmbeddingConnectionError(EmbeddingServiceError):
+    """Raised when the remote embedding runtime is unreachable or disconnected."""
+
+
+class EmbeddingTimeoutError(EmbeddingServiceError):
+    """Raised when a remote embedding request exceeds its configured timeout."""
+
+
+class EmbeddingModelUnavailableError(EmbeddingServiceError):
+    """Raised when a requested embedding model is unknown, unloaded, or unsupported."""
+
+
+class EmbeddingResponseValidationError(EmbeddingServiceError):
+    """Raised when a remote embedding response is malformed or incompatible."""
+
+
 @dataclass(frozen=True)
 class EmbeddingModelSpec:
     """Registered configuration for a local open-weight embedding model."""
@@ -154,6 +174,17 @@ class BaseEmbedder(ABC):
         """Format and embed search queries."""
         formatted = [self.format_query(q, instruction=instruction) for q in queries]
         return self.embed_texts(formatted, batch_size=batch_size)
+
+    def embed_query(
+        self,
+        text: str,
+        *,
+        instruction: str | None = None,
+    ) -> list[float]:
+        """Format and embed a single non-blank search query."""
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Query text must be a non-blank string.")
+        return self.embed_queries([text], instruction=instruction)[0]
 
 
 class OllamaEmbedder(BaseEmbedder):
