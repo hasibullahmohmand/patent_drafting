@@ -20,6 +20,7 @@ packages = [
     "packages.agents",
     "packages.domain",
     "packages.models",
+    "packages.models.providers",
     "packages.graphs",
     "packages.rag",
     "packages.evaluation",

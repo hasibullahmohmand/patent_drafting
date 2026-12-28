@@ -9,6 +9,17 @@ dependencies = []
 [tool.uv]
 package = false
 
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [tool.uv.workspace]
 members = [
     "packages",
@@ -20,6 +31,15 @@ dev = [
     "pytest>=8,<10",
     "pytest-asyncio>=0.24,<2",
     "ruff>=0.9,<1",
+]
+
+
+embedding = [
+    "torch==2.7.1",
+    "transformers==4.53.3",
+    "huggingface-hub>=0.33,<1",
+    "safetensors>=0.5,<1",
+    "sentencepiece>=0.2,<1",
 ]
 
 [tool.pytest.ini_options]
