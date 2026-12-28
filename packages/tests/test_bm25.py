@@ -2,6 +2,8 @@
 
 import json
 import math
+import shutil
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -1057,3 +1059,18 @@ def test_same_count_modified_corpus_rejected(
             repository,
             index,
         )
+
+
+def test_concurrent_publication_reuses_verified_index(tmp_path, index, monkeypatch):
+    store = BM25IndexStore(tmp_path)
+    rename = Path.rename
+
+    def competing_rename(source, target):
+        # Simulate a competing publisher winning immediately before rename.
+        shutil.copytree(source, target)
+        return rename(source, target)
+
+    monkeypatch.setattr(Path, "rename", competing_rename)
+    assert store.save(index) == store.get_path(index.manifest)
+    assert store.load(index.manifest).documents == index.documents
+    assert not list(tmp_path.rglob(".building-*"))

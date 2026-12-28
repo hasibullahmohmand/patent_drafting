@@ -1,5 +1,6 @@
 """Versioned BM25 index construction and persistence."""
 
+import errno
 import hashlib
 import json
 import math
@@ -442,7 +443,19 @@ class BM25IndexStore:
                 index.manifest,
             )
 
-            temporary.rename(target)
+            try:
+                temporary.rename(target)
+            except OSError as exc:
+                # Another publisher may have atomically installed the same index.
+                if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.EACCES):
+                    raise
+                if not target.is_dir():
+                    raise
+                existing = self.load(index.manifest)
+                if existing.documents != index.documents:
+                    raise SourceDataIntegrityError(
+                        "Concurrent index document mapping differs."
+                    ) from exc
 
             return target
 
@@ -724,13 +737,17 @@ class LexicalRetrievalService:
 
         index = store.load(manifest)
 
-        with factory() as uow:
+        service = cls(index)
+        service.validate_current(factory)
+        return service
+
+    def validate_current(self, factory: SourceUnitOfWorkFactory) -> None:
+        """Recheck a loaded index at an explicit corpus-use boundary."""
+        with factory.snapshot() as uow:
             validate_index_against_corpus(
                 uow.corporate_repository,
-                index,
+                self._index,
             )
-
-        return cls(index)
 
     def search(
         self,

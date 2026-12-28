@@ -302,7 +302,7 @@ def run_benchmark(
 
         start = perf_counter()
 
-        with factory() as uow:
+        with factory.snapshot() as uow:
             index = builder.build(
                 uow.corporate_repository,
                 source_import_id,

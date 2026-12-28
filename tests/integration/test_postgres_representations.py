@@ -750,3 +750,21 @@ def test_auxiliary_dataset_rejected(
             imported.source.id,
             persist=True,
         )
+
+
+@pytest.mark.parametrize("persist", [False, True])
+def test_service_rejects_missing_context_terms(
+    representation_environment, monkeypatch, persist,
+):
+    factory, import_id = representation_environment
+    original = PostgresCorporateKnowledgeRepository.list_context_terms
+
+    def missing_terms(self, context_id):
+        return original(self, context_id)[:-1]
+
+    monkeypatch.setattr(
+        PostgresCorporateKnowledgeRepository, "list_context_terms", missing_terms,
+    )
+    with pytest.raises(SourceDataIntegrityError):
+        SearchRepresentationService(factory).build_import(import_id, persist=persist)
+    assert representation_count(factory, import_id) == 0

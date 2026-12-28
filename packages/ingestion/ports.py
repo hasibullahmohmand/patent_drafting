@@ -258,3 +258,7 @@ class SourceUnitOfWorkFactory(Protocol):
 
     def __call__(self) -> SourceUnitOfWork:
         ...
+
+    def snapshot(self) -> SourceUnitOfWork:
+        """Create a transaction with a stable read snapshot."""
+        ...

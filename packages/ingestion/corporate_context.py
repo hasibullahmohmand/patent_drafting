@@ -691,6 +691,25 @@ class CorporateKnowledgeService:
 
             return result
 
+    def verify_existing(
+        self,
+        *,
+        source_repository: SourceRepository,
+        corporate_repository: CorporateKnowledgeRepository,
+        import_id: int,
+    ) -> None:
+        """Reconstruct and verify the persisted knowledge in the caller's transaction."""
+        rows = self._load_normalized_rows(source_repository, import_id)
+        self._verify_normalized_sources(source_repository, import_id, rows)
+        build = self._builder.build(
+            source_import_id=import_id,
+            dataset_type=SourceDatasetType.PRIMARY,
+            rows=rows,
+        )
+        if build.issue_count:
+            raise SourceDataIntegrityError("Corporate build contains unresolved context issues.")
+        self._verify_persisted_build(corporate_repository, build)
+
     @staticmethod
     def _load_normalized_rows(
         repository: SourceRepository,

@@ -4,7 +4,7 @@
 from types import TracebackType
 from typing import Self
 
-from psycopg import Connection
+from psycopg import Connection, IsolationLevel
 from psycopg import Error as PsycopgError
 from psycopg.rows import DictRow
 
@@ -23,8 +23,9 @@ from patent_api.repositories.source_repository import (
 class PostgresSourceUnitOfWork:
     """Manage an independent source persistence transaction."""
 
-    def __init__(self, settings: DatabaseSettings):
+    def __init__(self, settings: DatabaseSettings, *, snapshot: bool = False):
         self._settings = settings
+        self._snapshot = snapshot
         self._connection: Connection[DictRow] | None = None
         self._repository: PostgresSourceRepository | None = None
         self._corporate_repository: (
@@ -75,6 +76,8 @@ class PostgresSourceUnitOfWork:
                 "Source database connection failed."
             ) from exc
         try:
+            if self._snapshot:
+                connection.isolation_level = IsolationLevel.REPEATABLE_READ
             repository = PostgresSourceRepository(connection)
             corporate_repository = (
                 PostgresCorporateKnowledgeRepository(
@@ -148,3 +151,7 @@ class PostgresSourceUnitOfWorkFactory:
 
     def __call__(self) -> PostgresSourceUnitOfWork:
         return PostgresSourceUnitOfWork(self._settings)
+
+    def snapshot(self) -> PostgresSourceUnitOfWork:
+        """Create a transaction with a stable PostgreSQL read snapshot."""
+        return PostgresSourceUnitOfWork(self._settings, snapshot=True)

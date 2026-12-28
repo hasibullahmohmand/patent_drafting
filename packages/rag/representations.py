@@ -16,7 +16,10 @@ from packages.domain.enums import (
     SearchRepresentationType,
     SourceDatasetType,
 )
-from packages.ingestion.corporate_context import CONTEXT_VERSION
+from packages.ingestion.corporate_context import (
+    CONTEXT_VERSION,
+    CorporateKnowledgeService,
+)
 from packages.ingestion.data_quality import RULE_VERSION
 from packages.ingestion.errors import SourceDataIntegrityError
 from packages.ingestion.normalization import (
@@ -630,7 +633,7 @@ class SearchRepresentationService:
                 "Source import ID must be positive."
             )
 
-        with self._unit_of_work_factory() as uow:
+        with self._unit_of_work_factory.snapshot() as uow:
             source_repository = uow.repository
             corporate_repository = uow.corporate_repository
 
@@ -658,6 +661,12 @@ class SearchRepresentationService:
                 source_repository=source_repository,
                 corporate_repository=corporate_repository,
                 build=build,
+            )
+
+            CorporateKnowledgeService(self._unit_of_work_factory).verify_existing(
+                source_repository=source_repository,
+                corporate_repository=corporate_repository,
+                import_id=source_import_id,
             )
 
             if not persist:

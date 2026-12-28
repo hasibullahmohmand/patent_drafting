@@ -249,3 +249,19 @@ def test_postgres_corpus_validation(
             repository,
             index,
         )
+
+
+def test_snapshot_preserves_corpus_view(persisted_representation_environment, database_connection):
+    factory, import_id = persisted_representation_environment
+    with factory.snapshot() as uow:
+        repository = uow.corporate_repository
+        index = BM25IndexBuilder().build(repository, import_id, B)
+        document = index.documents[0]
+        database_connection.execute(
+            "DELETE FROM corporate.search_representations WHERE id = %s",
+            (document.representation_id,),
+        )
+        validate_index_against_corpus(repository, index)
+
+    with pytest.raises(SourceDataIntegrityError):
+        LexicalRetrievalService(index).validate_current(factory)
