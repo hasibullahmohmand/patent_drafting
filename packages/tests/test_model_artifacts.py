@@ -160,3 +160,53 @@ def test_source_hash_mismatch(artifact):
 
     with pytest.raises(ModelError):
         validate_bge_artifact(artifact)
+
+
+def test_approved_artifact_identity(artifact, monkeypatch):
+    from packages.models import artifacts
+
+    fingerprint = validate_bge_artifact(artifact)
+
+    monkeypatch.setattr(
+        artifacts,
+        "BGE_APPROVED_ARTIFACT_SHA256",
+        fingerprint,
+    )
+
+    assert artifacts.validate_approved_bge_artifact(artifact) == fingerprint
+
+
+def test_unapproved_artifact_identity(artifact):
+    from packages.models.artifacts import (
+        validate_approved_bge_artifact,
+    )
+
+    with pytest.raises(
+        ModelError,
+        match="artifact identity is not approved",
+    ):
+        validate_approved_bge_artifact(artifact)
+
+
+def test_modified_manifest_rejected(artifact, monkeypatch):
+    from packages.models import artifacts
+
+    monkeypatch.setattr(
+        artifacts,
+        "BGE_APPROVED_ARTIFACT_SHA256",
+        validate_bge_artifact(artifact),
+    )
+
+    path = artifact / "manifest.json"
+
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+
+    manifest["modified"] = True
+
+    path.write_text(
+        json.dumps(manifest),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ModelError):
+        artifacts.validate_approved_bge_artifact(artifact)

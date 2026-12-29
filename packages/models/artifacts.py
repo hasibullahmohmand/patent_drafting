@@ -94,3 +94,16 @@ def validate_bge_artifact(path: Path) -> str:
 
     except Exception:
         raise ModelError("BGE-M3 artifact validation failed.") from None
+
+
+BGE_APPROVED_ARTIFACT_SHA256 = "e5141268ddbe3baeb6cf1a7b47f4a42dba9c8129e852f8cf29762e82d4249dc6"
+
+
+def validate_approved_bge_artifact(path: Path) -> str:
+    """Require integrity and an explicitly approved runtime identity."""
+    fingerprint = validate_bge_artifact(path)
+
+    if fingerprint != BGE_APPROVED_ARTIFACT_SHA256:
+        raise ModelError("BGE-M3 artifact identity is not approved.")
+
+    return fingerprint

@@ -2,12 +2,13 @@
 
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 
 from packages.domain.embeddings import EmbeddingConfig
 from packages.models.artifacts import (
     BGE_MODEL_ID,
     BGE_REVISION,
-    validate_bge_artifact,
+    validate_approved_bge_artifact,
 )
 from packages.models.device import resolve_torch_dtype
 from packages.models.errors import ModelError
@@ -72,7 +73,7 @@ class BgeM3EmbeddingProvider:
         self._max_batch_size = max_batch_size
         self._lock = Lock()
 
-        self._artifact_fingerprint = validate_bge_artifact(artifact_path)
+        self._artifact_fingerprint = validate_approved_bge_artifact(artifact_path)
 
         try:
             import torch
@@ -194,3 +195,49 @@ class BgeM3EmbeddingProvider:
 
             except Exception:
                 raise ModelError("BGE-M3 inference failed.") from None
+
+    @property
+    def max_batch_size(self) -> int:
+        return self._max_batch_size
+
+    def count_tokens(
+        self,
+        texts: tuple[str, ...],
+        *,
+        purpose: Literal["document", "query"],
+    ) -> tuple[int, ...]:
+        if purpose not in ("document", "query"):
+            raise ModelError("Invalid embedding purpose.")
+
+        if not 1 <= len(texts) <= 1024:
+            raise ModelError("Invalid token counting batch size.")
+
+        if any(not isinstance(text, str) or not text.strip() for text in texts):
+            raise ModelError("Invalid token counting input.")
+
+        with self._lock:
+            try:
+                encoded = self._tokenizer(
+                    list(texts),
+                    add_special_tokens=True,
+                    padding=False,
+                    truncation=False,
+                    return_attention_mask=False,
+                    verbose=False,
+                )
+
+                lengths = tuple(len(ids) for ids in encoded["input_ids"])
+
+                if len(lengths) != len(texts):
+                    raise ModelError("Token count mismatch.")
+
+                if any(length <= 0 for length in lengths):
+                    raise ModelError("Invalid token count.")
+
+                return lengths
+
+            except ModelError:
+                raise
+
+            except Exception:
+                raise ModelError("Token counting failed.") from None
