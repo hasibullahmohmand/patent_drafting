@@ -13,5 +13,11 @@ dependencies = [
     "pillow>=11.0",
 ]
 
+[project.optional-dependencies]
+workbench = [
+    "streamlit>=1.40",
+    "pypdf>=5.0",
+]
+
 [tool.setuptools.packages.find]
 include = ["packages*"]
