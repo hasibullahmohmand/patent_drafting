@@ -1,7 +1,7 @@
 """Try the definition agent on one invented example, with and without corporate records.
 
 Usage (from the repository root):
-    python -m packages.evaluation.try_definition_agent data/tusas.xlsx qwen3.5:4b gemma4:e2b
+    python -m packages.evaluation.try_definition_agent data/clean_definitions.csv qwen3.5:4b gemma4:e2b
 """
 
 import sys
@@ -22,8 +22,8 @@ ELEMENT = TechnicalElement(
 )
 
 
-def main(workbook: str, models: list[str]) -> None:
-    records = CorporateSearch(workbook).search(ELEMENT.name, TITLE, OTHER_ELEMENTS)
+def main(clean_table: str, models: list[str]) -> None:
+    records = CorporateSearch(clean_table).search(ELEMENT.name, TITLE, OTHER_ELEMENTS)
     print("CORPORATE RECORDS")
     for record in records:
         print(f"  [{record.source_id}] {record.definition}")

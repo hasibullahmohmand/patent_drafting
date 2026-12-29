@@ -1,12 +1,8 @@
 import pandas as pd
 import pytest
 
-from packages.rag.corporate_search import (
-    CorporateSearch,
-    normalize,
-    remove_reference_numbers,
-    says_something,
-)
+from packages.rag.clean_data import COLUMNS, build
+from packages.rag.corporate_search import CorporateSearch, remove_reference_numbers
 
 # Small invented data: the real workbook must not be needed for tests.
 ROWS = [
@@ -14,19 +10,19 @@ ROWS = [
     ("3", "fikstür", "parçayı sabit tutan fikstür (3)", "(0, 1)", "montaj fikstürü", "P0001_a.xlsx", "lazer, fikstür"),
     ("5", "lazer", "metal tozunu eriten lazer (5)", "(0, 0)", "eklemeli imalat cihazı", "P0002_b.xlsx", "lazer, toz haznesi"),
     ("6", "toz haznesi", "toz depolayan toz haznesi (6)", "(0, 1)", "eklemeli imalat cihazı", "P0002_b.xlsx", "lazer, toz haznesi"),
+    ("2", "gövde", "Bir gövde (2)", "(0, 0)", "tank", "P0003_c.xlsx", "gövde"),
+    ("2", "gövde", "yakıt taşıyan gövde (2)", "(1, 0)", "tank", "P0003_c.xlsx", "gövde"),
+    ("2", "gövde", "Bir gövde (2)", "(0, 0)", "tank", "P0004_d.xlsx", "gövde"),
+    ("2", "gövde", "yakıt taşıyan gövde (2)", "(1, 0)", "tank", "P0004_d.xlsx", "gövde"),
 ]
 
 
 @pytest.fixture
 def search(tmp_path):
-    columns = ["Unsur Referansı", "Unsur İsmi", "Tanım", "Konum", "Tarifname Başlığı", "File Name", "Tüm Unsurlar"]
-    workbook = tmp_path / "sample.xlsx"
-    pd.DataFrame(ROWS, columns=columns).to_excel(workbook, index=False)
-    return CorporateSearch(workbook)
-
-
-def test_turkish_lowercase():
-    assert normalize("  IŞIK  İticisi ") == "ışık iticisi"
+    workbook, clean_table = tmp_path / "raw.xlsx", tmp_path / "clean.csv"
+    pd.DataFrame(ROWS, columns=list(COLUMNS)).to_excel(workbook, index=False)
+    build(workbook).to_csv(clean_table, index=False, encoding="utf-8-sig")
+    return CorporateSearch(clean_table)
 
 
 def test_old_reference_numbers_are_removed():
@@ -55,7 +51,10 @@ def test_unknown_element_returns_nothing(search):
     assert search.search("zzzz") == []
 
 
-def test_records_that_only_repeat_the_name_are_ignored():
-    assert not says_something("gövde", "Bir gövde")
-    assert not says_something("mil", "en az bir mil")
-    assert says_something("gövde", "yakıt taşıyan bir gövde")
+def test_records_that_only_repeat_the_name_are_not_returned(search):
+    assert [record.source_id for record in search.search("gövde")] == ["P0003-R7", "P0004-R9"]
+
+
+def test_copy_of_an_excluded_patent_is_excluded_too(search):
+    # P0004 is the same document as P0003 under another code.
+    assert search.search("gövde", exclude_patents={"P0004"}) == []

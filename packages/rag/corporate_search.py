@@ -9,32 +9,26 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import scipy.sparse as sp
 from sklearn.feature_extraction.text import CountVectorizer
 
-COLUMNS = ["reference", "name", "definition", "position", "title", "file", "all_elements"]
+from packages.rag.clean_data import normalize, read_clean
+
 BM25_K1 = 1.2  # how quickly repeated words stop adding score
 BM25_B = 0.75  # how strongly long texts are penalised
 
 
 @dataclass(frozen=True)
 class CorporateRecord:
-    """One definition from the workbook, with the information needed to trace it."""
+    """One earlier definition, with the information needed to trace it."""
 
-    source_id: str
+    source_id: str  # P0257-R123 = patent P0257, row 123 of the Excel file
     patent: str
     title: str
     element_name: str
     definition: str
     same_name: bool
     score: float
-
-
-def normalize(text: str) -> str:
-    """Turkish-aware lowercasing and whitespace cleanup."""
-    text = text.replace("İ", "i").replace("I", "ı").lower()
-    return re.sub(r"\s+", " ", text).strip()
 
 
 def remove_reference_numbers(text: str) -> str:
@@ -48,28 +42,16 @@ def stems(text: str) -> list[str]:
     return [word[:5] for word in re.findall(r"\w+", normalize(text)) if len(word) > 1]
 
 
-def says_something(name: str, definition: str) -> bool:
-    """False for records such as 'Bir gövde', which only repeat the element name."""
-    empty_words = {"bir", "en", "az", "adet"}
-    return bool(set(stems(definition)) - set(stems(name)) - empty_words)
-
-
 class CorporateSearch:
-    """BM25 search over the corporate workbook."""
+    """BM25 search over the clean table made by packages.rag.clean_data."""
 
-    def __init__(self, workbook: str | Path):
-        table = pd.read_excel(workbook, dtype=str)
-        table.columns = COLUMNS
-        table["source_id"] = table["file"].str.extract(r"(P\d+)")[0] + "-R" + (table.index + 2).astype(str)
-        table = table.dropna(subset=["definition"])
-        table["patent"] = table["file"].str.extract(r"(P\d+)")[0]
-        table["key"] = table["name"].map(normalize)
-        table = table.drop_duplicates(["file", "key", "definition"]).reset_index(drop=True)
+    def __init__(self, clean_table: str | Path):
+        table = read_clean(clean_table)
+        elements = table.groupby("patent")["name_norm"].agg(set).to_dict()  # also from uninformative records
+        table = table[~table["is_uninformative"]].reset_index(drop=True)
+        table["source_id"] = table["patent"] + "-R" + table["excel_row"]
+        table["key"] = table["name_norm"]
         table["definition"] = table["definition"].map(remove_reference_numbers)
-
-        elements = table.groupby("patent")["key"].agg(set).to_dict()  # before dropping empty records
-        informative = [says_something(n, d) for n, d in zip(table["key"], table["definition"])]
-        table = table[informative].reset_index(drop=True)
         self.table = table
         documents = [
             " ".join([row.title, row.key, row.definition, *sorted(elements[row.patent] - {row.key})])
@@ -96,12 +78,16 @@ class CorporateSearch:
         exclude_patents: set[str] | None = None,
         limit: int = 5,
     ) -> list[CorporateRecord]:
-        """Return the best earlier definitions. `exclude_patents` prevents leakage in tests."""
+        """Return the best earlier definitions.
+
+        `exclude_patents` prevents leakage in tests: copies and siblings of these patents go too.
+        """
         query = " ".join([title, element_name, *(other_elements or [])])
         words = (self._vectorizer.transform([query]) > 0).astype(float)
         scores = (self._index @ words.T).toarray().ravel()
         same_name = (self.table["key"] == normalize(element_name)).to_numpy()
-        allowed = ~self.table["patent"].isin(exclude_patents or set()).to_numpy()
+        excluded = self.table["patent"].isin(exclude_patents or set())
+        allowed = ~self.table["group"].isin(set(self.table["group"][excluded])).to_numpy()
         useful = allowed & (same_name | (scores > 0))
 
         order = np.lexsort((-scores, ~same_name))  # same name first, then higher score
