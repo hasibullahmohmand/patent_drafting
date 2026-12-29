@@ -153,6 +153,17 @@ def _resolve_definition_representation_id(
     return rep_id
 
 
+PATENT_QUERY_FORMULATIONS: tuple[str, ...] = (
+    "all_elements",
+    "title_all_elements",
+)
+
+ELEMENT_QUERY_FORMULATIONS: tuple[str, ...] = (
+    "element_name_only",
+    "element_plus_all_elements",
+)
+
+
 def format_patent_query_text(
     elements: Sequence[str],
     *,
@@ -176,6 +187,41 @@ def format_patent_query_text(
         all_elements=tuple(deduped),
     )
     return render_patent_representation(record, spec)
+
+
+def format_element_query_for_formulation(
+    element_name: str,
+    *,
+    query_formulation: str = "element_name_only",
+    patent_elements: Sequence[str] | None = None,
+) -> str:
+    """Format an element-level query strictly without target ``Tanım`` text.
+
+    Supported formulations:
+      - ``"element_name_only"``: ``"Unsur İsmi: {element_name}"``
+      - ``"element_plus_all_elements"``:
+        ``"Unsur İsmi: {element_name}\\nTarifnamede Geçen Tüm Unsurlar: {all_elements}"``
+    """
+    cleaned_name = normalize_surface_text(element_name)
+    if not cleaned_name:
+        raise ValueError("element_name must be a non-blank string.")
+    if query_formulation == "element_name_only":
+        return f"Unsur İsmi: {cleaned_name}"
+    if query_formulation == "element_plus_all_elements":
+        deduped = dedupe_elements_preserve_order(patent_elements or ())
+        if not deduped:
+            raise ValueError(
+                "query_formulation='element_plus_all_elements' requires a non-empty "
+                "patent_elements sequence."
+            )
+        return (
+            f"Unsur İsmi: {cleaned_name}\n"
+            f"Tarifnamede Geçen Tüm Unsurlar: {', '.join(deduped)}"
+        )
+    available = ", ".join(ELEMENT_QUERY_FORMULATIONS)
+    raise ValueError(
+        f"Unsupported query_formulation {query_formulation!r}. Available: {available}"
+    )
 
 
 def format_element_query_text(

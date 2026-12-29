@@ -309,6 +309,78 @@ class BM25Index:
         ]
 
 
+SUPPORTED_PATENT_BM25_REPRESENTATIONS: tuple[str, ...] = (
+    "all_elements",
+    "title_all_elements",
+)
+SUPPORTED_ELEMENT_BM25_REPRESENTATIONS: tuple[str, ...] = (
+    "name_only",
+    "name_definition",
+    "name_definition_title",
+    "name_definition_elements",
+    "full_context",
+)
+
+
+def build_patent_lexical_query(
+    elements: Sequence[str] | str,
+    *,
+    representation: str = "all_elements",
+    title: str | None = None,
+) -> str:
+    """Build a deterministic Turkish patent lexical query without Tanım text."""
+    elem_text = (
+        elements.strip()
+        if isinstance(elements, str)
+        else ", ".join(dedupe_elements_preserve_order(elements))
+    )
+    if representation == "title_all_elements" and title and title.strip():
+        return f"Başlık: {title.strip()}\nUnsurlar: {elem_text}"
+    return elem_text
+
+
+def build_element_lexical_query(
+    element_name: str,
+    *,
+    query_formulation: str = "element_name_only",
+    patent_elements: Sequence[str] | None = None,
+) -> str:
+    """Build a deterministic Turkish element lexical query without target Tanım."""
+    cleaned = element_name.strip()
+    if query_formulation == "element_plus_all_elements" and patent_elements:
+        deduped = dedupe_elements_preserve_order(patent_elements)
+        if deduped:
+            return f"{cleaned} {' '.join(deduped)}"
+    return cleaned
+
+
+def _render_element_bm25_text(
+    *,
+    element_name: str,
+    definitions: Sequence[Mapping[str, Any]],
+    title: str | None,
+    all_elements: Sequence[str],
+    representation: str,
+) -> str:
+    """Render exactly ONE canonical BM25 document text per distinct ``element_id``."""
+    joined_defs = " ".join(str(d.get("definition", "")).strip() for d in definitions if str(d.get("definition", "")).strip())
+    elems_text = ", ".join(all_elements)
+    parts: list[str] = []
+    if representation in {"name_definition_title", "full_context"} and title:
+        parts.append(f"Tarifname Başlığı: {title}")
+    parts.append(f"Unsur İsmi: {element_name}" if representation != "name_only" else element_name)
+    if representation in {
+        "name_definition",
+        "name_definition_title",
+        "name_definition_elements",
+        "full_context",
+    } and joined_defs:
+        parts.append(f"Tanım: {joined_defs}")
+    if representation in {"name_definition_elements", "full_context"} and elems_text:
+        parts.append(f"Tarifnamede Geçen Tüm Unsurlar: {elems_text}")
+    return "\n".join(parts)
+
+
 class BM25SearchService:
     """Manages independent patent-level and element-level BM25Okapi indexes."""
 
@@ -329,6 +401,8 @@ class BM25SearchService:
         *,
         patent_docs: Sequence[BM25Document],
         element_docs: Sequence[BM25Document],
+        patent_representation: str = "all_elements",
+        element_representation: str = "name_only",
         config: BM25Config = DEFAULT_BM25_CONFIG,
         tokenizer_config: TurkishTokenizerConfig = DEFAULT_TURKISH_TOKENIZER_CONFIG,
     ) -> "BM25SearchService":
@@ -336,13 +410,13 @@ class BM25SearchService:
         return cls(
             patent_index=BM25Index(
                 patent_docs,
-                representation="all_elements",
+                representation=patent_representation,
                 config=config,
                 tokenizer_config=tokenizer_config,
             ),
             element_index=BM25Index(
                 element_docs,
-                representation="name_only",
+                representation=element_representation,
                 config=config,
                 tokenizer_config=tokenizer_config,
             ),
@@ -354,14 +428,32 @@ class BM25SearchService:
         *,
         dsn: str | None = None,
         env_file: str | Any | None = ".env",
+        patent_representation: str = "all_elements",
+        element_representation: str = "name_only",
         config: BM25Config = DEFAULT_BM25_CONFIG,
         tokenizer_config: TurkishTokenizerConfig = DEFAULT_TURKISH_TOKENIZER_CONFIG,
     ) -> "BM25SearchService":
-        """Load canonical patent and element corpora read-only from PostgreSQL."""
+        """Load canonical patent and element corpora read-only from PostgreSQL.
+
+        Always constructs exactly ONE ``BM25Document`` per distinct ``element_id``
+        even when definition text is included in the lexical representation.
+        """
+        if patent_representation not in SUPPORTED_PATENT_BM25_REPRESENTATIONS:
+            raise ValueError(
+                f"Unsupported patent_representation {patent_representation!r}. "
+                f"Supported: {SUPPORTED_PATENT_BM25_REPRESENTATIONS}"
+            )
+        if element_representation not in SUPPORTED_ELEMENT_BM25_REPRESENTATIONS:
+            raise ValueError(
+                f"Unsupported element_representation {element_representation!r}. "
+                f"Supported: {SUPPORTED_ELEMENT_BM25_REPRESENTATIONS}"
+            )
+
         t0 = time.perf_counter()
         patent_docs: list[BM25Document] = []
         element_docs: list[BM25Document] = []
         defs_by_element: dict[int, list[dict[str, Any]]] = {}
+        patent_elems_by_id: dict[int, list[str]] = {}
 
         with get_connection(dsn=dsn, env_file=env_file) as conn:
             with conn.cursor() as cur:
@@ -374,20 +466,27 @@ class BM25SearchService:
                 )
                 for row in cur.fetchall():
                     pid = int(row[0])
+                    title = str(row[3]) if row[3] is not None else None
                     elems = dedupe_elements_preserve_order([str(e) for e in (row[4] or ())])
+                    patent_elems_by_id[pid] = elems
+                    if patent_representation == "title_all_elements" and title:
+                        pat_text = f"Başlık: {title}\nUnsurlar: {', '.join(elems)}"
+                    else:
+                        pat_text = ", ".join(elems)
                     patent_docs.append(
                         BM25Document(
                             candidate_id=f"PAT_{pid}",
                             entity_id=pid,
                             patent_id=pid,
-                            text=", ".join(elems),
+                            text=pat_text,
                             metadata={
                                 "patent_id": pid,
                                 "patent_code": str(row[1]),
                                 "file_name": str(row[2]),
-                                "title": str(row[3]) if row[3] is not None else None,
+                                "title": title,
                                 "all_elements": elems,
                                 "all_elements_source": str(row[5]),
+                                "bm25_text": pat_text,
                             },
                         )
                     )
@@ -421,22 +520,35 @@ class BM25SearchService:
                 for row in cur.fetchall():
                     eid = int(row[0])
                     pid = int(row[1])
+                    elem_name = str(row[3])
+                    title = str(row[5]) if row[5] is not None else None
                     defs = defs_by_element.get(eid, [])
+                    pat_elems = patent_elems_by_id.get(pid, [])
+                    elem_text = _render_element_bm25_text(
+                        element_name=elem_name,
+                        definitions=defs,
+                        title=title,
+                        all_elements=pat_elems,
+                        representation=element_representation,
+                    )
                     element_docs.append(
                         BM25Document(
                             candidate_id=f"ELEM_{eid}",
                             entity_id=eid,
                             patent_id=pid,
-                            text=str(row[3]),
+                            text=elem_text,
                             metadata={
                                 "element_id": eid,
                                 "patent_id": pid,
                                 "reference_number": str(row[2]),
-                                "element_name": str(row[3]),
+                                "element_name": elem_name,
                                 "patent_code": str(row[4]),
-                                "title": str(row[5]) if row[5] is not None else None,
+                                "title": title,
                                 "definition_count": len(defs),
+                                "definitions": defs,
+                                "all_elements": pat_elems,
                                 "definition_preview": defs[0]["definition"][:240] if defs else "",
+                                "bm25_text": elem_text,
                             },
                         )
                     )
@@ -445,6 +557,8 @@ class BM25SearchService:
         svc = cls.from_records(
             patent_docs=patent_docs,
             element_docs=element_docs,
+            patent_representation=patent_representation,
+            element_representation=element_representation,
             config=config,
             tokenizer_config=tokenizer_config,
         )
@@ -455,15 +569,19 @@ class BM25SearchService:
         self,
         elements: Sequence[str] | str,
         *,
+        title: str | None = None,
+        query_representation: str | None = None,
         top_k: int = 50,
         patent_ids: Sequence[int] | None = None,
         exclude_patent_ids: Sequence[int] | None = None,
     ) -> list[BM25SearchResult]:
-        """Search patent-level ``all_elements`` BM25 corpus (no title, no Tanım)."""
-        if isinstance(elements, str):
-            query_text = elements
-        else:
-            query_text = ", ".join(dedupe_elements_preserve_order(elements))
+        """Search patent-level BM25 corpus (no Tanım)."""
+        eff_rep = query_representation or self.patent_index.representation
+        query_text = build_patent_lexical_query(
+            elements,
+            representation=eff_rep,
+            title=title,
+        )
         return self.patent_index.search(
             query_text,
             top_k=top_k,
@@ -475,14 +593,21 @@ class BM25SearchService:
         self,
         element_name: str,
         *,
+        query_formulation: str = "element_name_only",
+        patent_elements: Sequence[str] | None = None,
         top_k: int = 50,
         patent_ids: Sequence[int] | None = None,
         exclude_patent_ids: Sequence[int] | None = None,
         exclude_element_ids: Sequence[int] | None = None,
     ) -> list[BM25SearchResult]:
-        """Search element-level ``name_only`` BM25 corpus (1 doc per distinct ``element_id``)."""
-        return self.element_index.search(
+        """Search element-level BM25 corpus (1 doc per distinct ``element_id``)."""
+        query_text = build_element_lexical_query(
             element_name,
+            query_formulation=query_formulation,
+            patent_elements=patent_elements,
+        )
+        return self.element_index.search(
+            query_text,
             top_k=top_k,
             patent_ids=patent_ids,
             exclude_patent_ids=exclude_patent_ids,

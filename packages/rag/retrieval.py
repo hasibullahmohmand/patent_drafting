@@ -39,6 +39,7 @@ from packages.rag.search.semantic import (
     _resolve_definition_representation_id,
     _resolve_model_id,
     _resolve_patent_representation_id,
+    format_element_query_for_formulation,
     format_element_query_text,
     format_patent_query_text,
     search_similar_elements,
@@ -235,6 +236,63 @@ class SemanticRetrievalService:
             )
         return resolved
 
+    def embed_patent_query(
+        self,
+        elements: Sequence[str],
+        *,
+        model_key: str | None = None,
+        query_representation: str = "all_elements",
+        title: str | None = None,
+    ) -> tuple[str, list[float], float]:
+        """Format and embed a patent query for reuse across candidate representations."""
+        resolved_model = self._resolve_model_key(model_key)
+        deduped = dedupe_elements_preserve_order(elements)
+        formatted_text = format_patent_query_text(
+            deduped,
+            representation_name=query_representation,
+            title=title,
+        )
+        instruction = (
+            DEFAULT_QWEN_PATENT_QUERY_INSTRUCTION
+            if resolved_model == "qwen3-embedding-0.6b-hf-fp16"
+            else None
+        )
+        t0 = time.perf_counter()
+        query_vector = self.provider.embed_query(
+            formatted_text,
+            resolved_model,
+            instruction=instruction,
+        )
+        return formatted_text, query_vector, time.perf_counter() - t0
+
+    def embed_element_query(
+        self,
+        element_name: str,
+        *,
+        model_key: str | None = None,
+        query_formulation: str = "element_name_only",
+        patent_elements: Sequence[str] | None = None,
+    ) -> tuple[str, list[float], float]:
+        """Format and embed an element query (never containing target ``Tanım``)."""
+        resolved_model = self._resolve_model_key(model_key)
+        formatted_text = format_element_query_for_formulation(
+            element_name,
+            query_formulation=query_formulation,
+            patent_elements=patent_elements,
+        )
+        instruction = (
+            DEFAULT_QWEN_QUERY_INSTRUCTION
+            if resolved_model == "qwen3-embedding-0.6b-hf-fp16"
+            else None
+        )
+        t0 = time.perf_counter()
+        query_vector = self.provider.embed_query(
+            formatted_text,
+            resolved_model,
+            instruction=instruction,
+        )
+        return formatted_text, query_vector, time.perf_counter() - t0
+
     def retrieve_similar_patents(
         self,
         elements: Sequence[str],
@@ -242,6 +300,8 @@ class SemanticRetrievalService:
         model_key: str | None = None,
         representation_name: str = "all_elements",
         representation_version: int = 1,
+        query_representation: str | None = None,
+        precomputed_query_vector: Sequence[float] | None = None,
         title: str | None = None,
         top_k: int = 10,
         patent_ids: Sequence[int] | None = None,
@@ -252,9 +312,10 @@ class SemanticRetrievalService:
         resolved_model = self._resolve_model_key(model_key)
         spec = get_model_spec(resolved_model)
         deduped = dedupe_elements_preserve_order(elements)
+        effective_query_rep = query_representation or representation_name
         formatted_text = format_patent_query_text(
             deduped,
-            representation_name=representation_name,
+            representation_name=effective_query_rep,
             title=title,
         )
 
@@ -265,13 +326,17 @@ class SemanticRetrievalService:
         )
 
         t_total_start = time.perf_counter()
-        t_embed_start = time.perf_counter()
-        query_vector = self.provider.embed_query(
-            formatted_text,
-            resolved_model,
-            instruction=instruction,
-        )
-        embed_latency = time.perf_counter() - t_embed_start
+        if precomputed_query_vector is not None:
+            query_vector: Sequence[float] = precomputed_query_vector
+            embed_latency = 0.0
+        else:
+            t_embed_start = time.perf_counter()
+            query_vector = self.provider.embed_query(
+                formatted_text,
+                resolved_model,
+                instruction=instruction,
+            )
+            embed_latency = time.perf_counter() - t_embed_start
 
         t_db_start = time.perf_counter()
         with get_connection(dsn=self.dsn, env_file=self.env_file) as conn:
@@ -373,19 +438,29 @@ class SemanticRetrievalService:
         model_key: str | None = None,
         representation_name: str = "name_only",
         representation_version: int = 1,
+        query_formulation: str = "element_name_only",
+        patent_elements: Sequence[str] | None = None,
+        precomputed_query_vector: Sequence[float] | None = None,
         top_k: int = 10,
         patent_ids: Sequence[int] | None = None,
         exclude_patent_ids: Sequence[int] | None = None,
         exclude_element_ids: Sequence[int] | None = None,
         deduplicate_by_element: bool = True,
     ) -> ElementRetrievalResponse:
-        """Embed one approved Unsur name and search ``definition_embeddings`` via Exact KNN."""
+        """Embed one approved Unsur (without target Tanım) and search ``definition_embeddings``."""
         resolved_model = self._resolve_model_key(model_key)
         spec = get_model_spec(resolved_model)
-        formatted_text = format_element_query_text(
-            element_name,
-            representation_name=representation_name,
-        )
+        if query_formulation == "element_name_only" and representation_name == "name_only":
+            formatted_text = format_element_query_text(
+                element_name,
+                representation_name="name_only",
+            )
+        else:
+            formatted_text = format_element_query_for_formulation(
+                element_name,
+                query_formulation=query_formulation,
+                patent_elements=patent_elements,
+            )
 
         instruction = (
             DEFAULT_QWEN_QUERY_INSTRUCTION
@@ -394,13 +469,17 @@ class SemanticRetrievalService:
         )
 
         t_total_start = time.perf_counter()
-        t_embed_start = time.perf_counter()
-        query_vector = self.provider.embed_query(
-            formatted_text,
-            resolved_model,
-            instruction=instruction,
-        )
-        embed_latency = time.perf_counter() - t_embed_start
+        if precomputed_query_vector is not None:
+            query_vector: Sequence[float] = precomputed_query_vector
+            embed_latency = 0.0
+        else:
+            t_embed_start = time.perf_counter()
+            query_vector = self.provider.embed_query(
+                formatted_text,
+                resolved_model,
+                instruction=instruction,
+            )
+            embed_latency = time.perf_counter() - t_embed_start
 
         results, db_latency = self.search_elements_with_vector(
             query_vector,
