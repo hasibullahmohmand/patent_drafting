@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+import time
+from typing import Any, Callable, Literal, TypedDict
 import unicodedata
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -24,6 +25,34 @@ from packages.rag.ingestion.validators import collapse_whitespace
 
 ReviewStatus = Literal["pending", "approved", "revise_requested", "cancelled"]
 RouteDecision = Literal["approve", "revise", "cancel"]
+AgentEventStatus = Literal["started", "completed", "failed"]
+AgentEventCallback = Callable[[dict[str, Any]], None]
+
+INVENTION_ANALYSIS_AGENT_NAME = "Invention Analysis Agent"
+UNSUR_SUGGESTIONS_AGENT_NAME = "Unsur Suggestions Agent"
+
+
+def _emit_agent_event(
+    callback: AgentEventCallback | None,
+    *,
+    status: AgentEventStatus,
+    agent_name: str,
+    node_name: str,
+    latency_seconds: float | None = None,
+    error: str | None = None,
+) -> None:
+    if callback is None:
+        return
+    payload: dict[str, Any] = {
+        "status": status,
+        "agent_name": agent_name,
+        "node_name": node_name,
+    }
+    if latency_seconds is not None:
+        payload["latency_seconds"] = round(float(latency_seconds), 4)
+    if error is not None:
+        payload["error"] = error
+    callback(payload)
 
 
 class UnsurWorkflowState(TypedDict, total=False):
@@ -105,12 +134,38 @@ def build_unsur_workflow(
     *,
     prompt_version: str = DEFAULT_UNSUR_EXTRACTION_PROMPT_VERSION,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    on_agent_event: AgentEventCallback | None = None,
 ) -> Any:
     """Build and compile the Phase 2.1 Unsur extraction StateGraph."""
 
     def invention_analysis_node(state: UnsurWorkflowState) -> dict[str, Any]:
         documents = _load_normalized_documents(state)
-        result = run_invention_analysis(documents, llm)
+        _emit_agent_event(
+            on_agent_event,
+            status="started",
+            agent_name=INVENTION_ANALYSIS_AGENT_NAME,
+            node_name="invention_analysis",
+        )
+        t0 = time.perf_counter()
+        try:
+            result = run_invention_analysis(documents, llm)
+        except Exception as exc:
+            _emit_agent_event(
+                on_agent_event,
+                status="failed",
+                agent_name=INVENTION_ANALYSIS_AGENT_NAME,
+                node_name="invention_analysis",
+                latency_seconds=time.perf_counter() - t0,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+        _emit_agent_event(
+            on_agent_event,
+            status="completed",
+            agent_name=INVENTION_ANALYSIS_AGENT_NAME,
+            node_name="invention_analysis",
+            latency_seconds=time.perf_counter() - t0,
+        )
         return {"invention_analysis": result.model_dump()}
 
     def suggest_elements_node(state: UnsurWorkflowState) -> dict[str, Any]:
@@ -121,12 +176,37 @@ def build_unsur_workflow(
             if raw_analysis is not None
             else None
         )
-        used_version, result = run_element_suggestions(
-            documents,
-            llm,
-            invention_analysis=analysis,
-            review_feedback=state.get("review_feedback"),
-            prompt_version=prompt_version,
+        _emit_agent_event(
+            on_agent_event,
+            status="started",
+            agent_name=UNSUR_SUGGESTIONS_AGENT_NAME,
+            node_name="suggest_elements",
+        )
+        t0 = time.perf_counter()
+        try:
+            used_version, result = run_element_suggestions(
+                documents,
+                llm,
+                invention_analysis=analysis,
+                review_feedback=state.get("review_feedback"),
+                prompt_version=prompt_version,
+            )
+        except Exception as exc:
+            _emit_agent_event(
+                on_agent_event,
+                status="failed",
+                agent_name=UNSUR_SUGGESTIONS_AGENT_NAME,
+                node_name="suggest_elements",
+                latency_seconds=time.perf_counter() - t0,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            raise
+        _emit_agent_event(
+            on_agent_event,
+            status="completed",
+            agent_name=UNSUR_SUGGESTIONS_AGENT_NAME,
+            node_name="suggest_elements",
+            latency_seconds=time.perf_counter() - t0,
         )
         return {
             "prompt_version": used_version,

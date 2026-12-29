@@ -21,7 +21,11 @@ from packages.domain.unsur import (
     SourceEvidence,
     UnsurExtractionResult,
 )
-from packages.graphs.unsur_workflow import build_unsur_workflow
+from packages.graphs.unsur_workflow import (
+    INVENTION_ANALYSIS_AGENT_NAME,
+    UNSUR_SUGGESTIONS_AGENT_NAME,
+    build_unsur_workflow,
+)
 from packages.models.llms.base import create_chat_model, load_llm_config
 from packages.prompts.unsur_extraction import (
     DEFAULT_UNSUR_EXTRACTION_PROMPT_VERSION,
@@ -502,6 +506,75 @@ class TestUnsurWorkflowGraph(unittest.TestCase):
         self.assertEqual(final_state["review_status"], "cancelled")
         self.assertEqual(final_state["review_feedback"], "Belgeler eksik.")
         self.assertEqual(final_state["approved_elements"], [])
+
+    def test_on_agent_event_emits_lifecycle_sequence_and_revise_only(self) -> None:
+        llm = MockStructuredChatModel(
+            {
+                InventionAnalysisResult: [_sample_analysis()],
+                UnsurExtractionResult: [
+                    _sample_extraction_v1(),
+                    _sample_extraction_v2(),
+                ],
+            }
+        )
+        events: list[dict[str, Any]] = []
+        graph = build_unsur_workflow(llm, on_agent_event=events.append)
+        config = {"configurable": {"thread_id": "t-agent-events"}}
+
+        graph.invoke(
+            {"project_id": "P-EV-1", "source_documents": _sample_documents()},
+            config=config,
+        )
+        self.assertEqual(
+            [(e["status"], e["agent_name"]) for e in events],
+            [
+                ("started", INVENTION_ANALYSIS_AGENT_NAME),
+                ("completed", INVENTION_ANALYSIS_AGENT_NAME),
+                ("started", UNSUR_SUGGESTIONS_AGENT_NAME),
+                ("completed", UNSUR_SUGGESTIONS_AGENT_NAME),
+            ],
+        )
+        for ev in events:
+            if ev["status"] == "completed":
+                self.assertIn("latency_seconds", ev)
+
+        events.clear()
+        graph.invoke(
+            Command(resume={"action": "revise", "feedback": "Revize et."}),
+            config=config,
+        )
+        self.assertEqual(
+            [(e["status"], e["agent_name"]) for e in events],
+            [
+                ("started", UNSUR_SUGGESTIONS_AGENT_NAME),
+                ("completed", UNSUR_SUGGESTIONS_AGENT_NAME),
+            ],
+        )
+
+    def test_on_agent_event_emits_failed_on_exception(self) -> None:
+        class _FailingLLM:
+            def with_structured_output(self, schema):
+                class _FailRunnable:
+                    def invoke(self, messages):
+                        raise RuntimeError("boom")
+
+                return _FailRunnable()
+
+        events: list[dict[str, Any]] = []
+        graph = build_unsur_workflow(_FailingLLM(), on_agent_event=events.append)
+        with self.assertRaises(RuntimeError):
+            graph.invoke(
+                {"project_id": "P-FAIL", "source_documents": _sample_documents()},
+                config={"configurable": {"thread_id": "t-fail"}},
+            )
+        self.assertEqual(
+            [(e["status"], e["agent_name"]) for e in events],
+            [
+                ("started", INVENTION_ANALYSIS_AGENT_NAME),
+                ("failed", INVENTION_ANALYSIS_AGENT_NAME),
+            ],
+        )
+        self.assertIn("RuntimeError: boom", events[-1]["error"])
 
 
 if __name__ == "__main__":
