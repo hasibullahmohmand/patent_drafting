@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord, normalize
@@ -135,7 +135,7 @@ def suggest_definitions(
     records: list[CorporateRecord],
 ) -> DefinitionResult:
     """Run the agent. Pass an empty `records` list to test the model without RAG."""
-    records = [record for record in records if record.same_name]
+    records = [record for record in records if record.same_name or record.similar_meaning]
     known_ids = {record.source_id for record in records}
     model = llm.with_structured_output(DefinitionSuggestions, include_raw=True)
     first_messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(build_request(element, title, records))]
@@ -161,7 +161,9 @@ def suggest_definitions(
             if not current:
                 break
         feedback = "Şu hataları düzelt ve üç öneriyi yeniden yaz:\n- " + "\n- ".join(current)
-        messages = [*first_messages, answer["raw"], HumanMessage(feedback)]
+        # Plain text instead of the raw message: a function call without its reply is refused by cloud models.
+        previous = output.model_dump_json() if output else "(geçersiz cevap)"
+        messages = [*first_messages, AIMessage(previous), HumanMessage(feedback)]
 
     if best is None:
         raise ValueError(f"The model gave no valid answer in {MAX_ATTEMPTS} attempts.")

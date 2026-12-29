@@ -46,11 +46,19 @@ def test_good_answer_is_accepted_at_once():
     assert result.output.suggestions[0].source_ids == ["P0001-R2"]
 
 
-def test_only_records_with_the_same_name_reach_the_model():
+def test_unrelated_records_do_not_reach_the_model():
     model = FakeModel(options("P0001-R2"))
     suggest_definitions(model, ELEMENT, "katlanır kanat", RECORDS)
     request = model.requests[0][1].content
     assert "P0001-R2" in request and "P0002-R3" not in request
+
+
+def test_record_with_another_name_reaches_the_model_if_its_meaning_is_similar():
+    synonym = CorporateRecord("P0003-R4", "P0003", "kapı", "mandal", "kapağı sabitleyen mandal", False, 0.0, True)
+    model = FakeModel(options("P0003-R4"))
+    result = suggest_definitions(model, ELEMENT, "katlanır kanat", [synonym])
+    assert "P0003-R4" in model.requests[0][1].content
+    assert result.output.suggestions[0].source_ids == ["P0003-R4"]
 
 
 def test_mistake_is_reported_back_and_corrected():

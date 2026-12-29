@@ -1,8 +1,9 @@
+import numpy as np
 import pandas as pd
 import pytest
 
 from packages.rag.clean_data import COLUMNS, build
-from packages.rag.corporate_search import CorporateSearch, remove_reference_numbers
+from packages.rag.corporate_search import CorporateSearch, remove_reference_numbers, take_turns
 
 # Small invented data: the real workbook must not be needed for tests.
 ROWS = [
@@ -17,12 +18,37 @@ ROWS = [
 ]
 
 
+class FakeEmbedder:
+    """Knows two meanings, dust and everything else, so tests need no real model."""
+
+    name = "fake"
+
+    def __init__(self):
+        self.document_calls = 0
+
+    def _vector(self, text):
+        dust = any(word in text for word in ("toz", "depo", "kutu"))
+        return [0.0, 1.0] if dust else [1.0, 0.0]
+
+    def documents(self, texts):
+        self.document_calls += 1
+        return np.array([self._vector(text) for text in texts], dtype=np.float32)
+
+    def query(self, text):
+        return np.array(self._vector(text), dtype=np.float32)
+
+
 @pytest.fixture
-def search(tmp_path):
+def table(tmp_path):
     workbook, clean_table = tmp_path / "raw.xlsx", tmp_path / "clean.csv"
     pd.DataFrame(ROWS, columns=list(COLUMNS)).to_excel(workbook, index=False)
     build(workbook).to_csv(clean_table, index=False, encoding="utf-8-sig")
-    return CorporateSearch(clean_table)
+    return clean_table
+
+
+@pytest.fixture
+def search(table):
+    return CorporateSearch(table)
 
 
 def test_old_reference_numbers_are_removed():
@@ -58,3 +84,53 @@ def test_records_that_only_repeat_the_name_are_not_returned(search):
 def test_copy_of_an_excluded_patent_is_excluded_too(search):
     # P0004 is the same document as P0003 under another code.
     assert search.search("gövde", exclude_patents={"P0004"}) == []
+
+
+def test_function_helps_the_word_search(search):
+    assert search.search("lazer", function="metal tozunu eritir")[0].patent == "P0002"
+    assert search.search("lazer", function="parçaları hizalar")[0].patent == "P0001"
+
+
+def test_part_with_another_name_is_found_by_meaning(table):
+    assert CorporateSearch(table).search("kutu") == []  # words alone cannot find it
+    found = CorporateSearch(table, FakeEmbedder()).search("kutu", limit=2)
+    assert "toz haznesi" in [record.element_name for record in found]
+    assert all(record.similar_meaning and not record.same_name for record in found)
+
+
+def test_meaning_cannot_push_out_the_same_name(table):
+    # The function talks about dust, but the expert asked for a "fikstür".
+    found = CorporateSearch(table, FakeEmbedder()).search("fikstür", function="toz tutar", limit=2)
+    assert "fikstür" in [record.element_name for record in found]
+
+
+def test_excluded_patent_is_not_found_by_meaning_either(table):
+    found = CorporateSearch(table, FakeEmbedder()).search("kutu", exclude_patents={"P0002"})
+    assert found and all(record.patent != "P0002" for record in found)
+
+
+def test_vectors_are_calculated_only_once(table):
+    first, second = FakeEmbedder(), FakeEmbedder()
+    CorporateSearch(table, first)
+    CorporateSearch(table, second)
+    assert (first.document_calls, second.document_calls) == (1, 0)
+
+
+def test_vectors_are_calculated_again_if_the_model_changes(table):
+    CorporateSearch(table, FakeEmbedder())
+    other = FakeEmbedder()
+    other.name = "another model"
+    CorporateSearch(table, other)
+    assert other.document_calls == 1
+
+
+def test_two_rankings_take_turns_without_repeats():
+    assert take_turns([1, 2, 3], [2, 4]) == [1, 2, 4, 3]
+    assert take_turns([], [5, 6]) == [5, 6]
+
+
+def test_other_names_come_only_from_the_meaning_search(table):
+    # The word "parçaları" points to P0001, but the meaning (dust) points to P0002.
+    question = {"element_name": "kutu", "function": "parçaları tutan toz deposu", "limit": 2}
+    assert "P0001" in [record.patent for record in CorporateSearch(table).search(**question)]
+    assert {r.patent for r in CorporateSearch(table, FakeEmbedder()).search(**question)} == {"P0002"}
