@@ -106,6 +106,10 @@ class Phase35ExperimentConfig:
     retrieval_methods: tuple[str, ...] = ("semantic",)  # semantic | bm25 | hybrid_rrf
     lexical_patent_representation: str = "all_elements"
     lexical_element_representation: str = "name_only"
+    lexical_element_strategy: str = "target_only"  # target_only | weighted_target_context
+    bm25_target_weight: float = 1.0
+    bm25_context_weight: float = 0.25
+    bm25_require_target_match: bool = True
     top_k: int = 50
     bm25_k1: float = 1.5
     bm25_b: float = 0.75
@@ -655,6 +659,10 @@ def run_phase35_benchmark(
                         elem_name,
                         query_formulation=effective_q_form,
                         patent_elements=pat_elems,
+                        lexical_strategy=config.lexical_element_strategy,
+                        target_weight=config.bm25_target_weight,
+                        context_weight=config.bm25_context_weight,
+                        require_target_match=config.bm25_require_target_match,
                         top_k=config.top_k,
                         exclude_patent_ids=excl_pids or None,
                         exclude_element_ids=excl_eids or None,

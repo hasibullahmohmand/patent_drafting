@@ -67,6 +67,7 @@ class ElementSearchResult:
     representation_id: int | None = None
     model_key: str | None = None
     representation_name: str | None = None
+    all_elements: tuple[str, ...] = ()
 
 
 def _resolve_model_id(cur: Any, model_key: str) -> tuple[int, int]:
@@ -385,6 +386,7 @@ def search_similar_elements(
             representation_id=rep_id,
             model_key=model_key,
             representation_name=representation_name,
+            all_elements=tuple(r.get("all_elements") or ()),
         )
         for idx, r in enumerate(rows, start=1)
     ]

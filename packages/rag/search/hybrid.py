@@ -184,6 +184,10 @@ class HybridRetrievalService:
         representation_name: str = "name_only",
         query_formulation: str = "element_name_only",
         patent_elements: Sequence[str] | None = None,
+        lexical_strategy: str | None = None,
+        bm25_target_weight: float = 1.0,
+        bm25_context_weight: float = 0.25,
+        bm25_require_target_match: bool = True,
         top_k: int = 10,
         patent_ids: Sequence[int] | None = None,
         exclude_patent_ids: Sequence[int] | None = None,
@@ -221,6 +225,7 @@ class HybridRetrievalService:
                 "patent_code": r.patent_code,
                 "title": r.title,
                 "matched_definition_id": getattr(r, "matched_definition_id", None),
+                "all_elements": list(getattr(r, "all_elements", ())),
                 "definitions": list(r.definitions),
                 "definition_count": len(r.definitions),
                 "definition_preview": r.definitions[0]["definition"][:240] if r.definitions else "",
@@ -237,8 +242,13 @@ class HybridRetrievalService:
             "patent_ids": patent_ids,
             "exclude_patent_ids": exclude_patent_ids,
             "exclude_element_ids": exclude_element_ids,
+            "target_weight": bm25_target_weight,
+            "context_weight": bm25_context_weight,
+            "require_target_match": bm25_require_target_match,
         }
-        if query_formulation != "element_name_only":
+        if lexical_strategy is not None:
+            bm25_kwargs["lexical_strategy"] = lexical_strategy
+        if query_formulation != "element_name_only" or lexical_strategy == "weighted_target_context":
             bm25_kwargs["query_formulation"] = query_formulation
             bm25_kwargs["patent_elements"] = patent_elements
         bm25_hits = self.bm25_service.search_elements(element_name, **bm25_kwargs)

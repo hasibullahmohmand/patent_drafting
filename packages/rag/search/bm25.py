@@ -173,6 +173,16 @@ class BM25SearchResult:
         }
 
 
+CONTEXTUAL_BM25_STRATEGY_VERSION = "bm25_contextual_v2"
+ELEMENT_LEXICAL_STRATEGIES: tuple[str, ...] = (
+    "target_only",
+    "weighted_target_context",
+)
+DEFAULT_BM25_TARGET_WEIGHT = 1.0
+DEFAULT_BM25_CONTEXT_WEIGHT = 0.25  # Experimental default; not yet benchmark-validated.
+DEFAULT_BM25_REQUIRE_TARGET_MATCH = True
+
+
 class BM25Index:
     """Pure-Python deterministic BM25Okapi inverted index."""
 
@@ -308,11 +318,215 @@ class BM25Index:
             for rank, idx in enumerate(ranked_indices, start=1)
         ]
 
+    def search_weighted_target_context(
+        self,
+        target_text: str,
+        context_elements: Sequence[str] | None = None,
+        *,
+        target_weight: float = DEFAULT_BM25_TARGET_WEIGHT,
+        context_weight: float = DEFAULT_BM25_CONTEXT_WEIGHT,
+        require_target_match: bool = DEFAULT_BM25_REQUIRE_TARGET_MATCH,
+        top_k: int = 50,
+        patent_ids: Sequence[int] | None = None,
+        exclude_patent_ids: Sequence[int] | None = None,
+        exclude_entity_ids: Sequence[int] | None = None,
+    ) -> list[BM25SearchResult]:
+        """Score target element separately from shared invention context (bm25_contextual_v2).
+
+        Formula:
+            Q_t = unique(tokenize(target_text))
+            Q_c = unique(tokenize(context_elements)) \\ Q_t
+            S_target(d) = BM25Okapi(d, Q_t)
+            S_context(d) = BM25Okapi(d, Q_c)
+            S_norm_ctx(d) = (S_context(d) / max(1, |Q_c|)) * max(1, |Q_t|)
+            S(d) = target_weight * S_target(d) + context_weight * S_norm_ctx(d)
+
+        When ``require_target_match=True`` and ``Q_t`` is non-empty, documents with
+        ``S_target(d) == 0`` are excluded so context alone cannot overwhelm the target.
+        """
+        if top_k <= 0:
+            raise ValueError(f"top_k must be positive, got {top_k}.")
+        if target_weight <= 0.0:
+            raise ValueError(f"target_weight must be positive, got {target_weight}.")
+        if context_weight < 0.0:
+            raise ValueError(f"context_weight must be non-negative, got {context_weight}.")
+        if self.corpus_size == 0 or self.avg_doc_length <= 0.0:
+            return []
+
+        q_target_unique = list(
+            dict.fromkeys(tokenize_turkish_patent_text(target_text, config=self.tokenizer_config))
+        )
+        target_set = set(q_target_unique)
+        ctx_raw = " ".join(dedupe_elements_preserve_order(context_elements or ()))
+        q_ctx_unique = [
+            tok
+            for tok in dict.fromkeys(
+                tokenize_turkish_patent_text(ctx_raw, config=self.tokenizer_config)
+            )
+            if tok not in target_set
+        ]
+        if not q_target_unique and not q_ctx_unique:
+            return []
+
+        include_pids = set(int(x) for x in patent_ids) if patent_ids is not None else None
+        if include_pids is not None and not include_pids:
+            return []
+        excl_pids = set(int(x) for x in exclude_patent_ids) if exclude_patent_ids else set()
+        excl_eids = set(int(x) for x in exclude_entity_ids) if exclude_entity_ids else set()
+
+        k1 = self.config.k1
+        b = self.config.b
+        avgdl = self.avg_doc_length
+
+        def _score_terms(terms: Sequence[str]) -> dict[int, float]:
+            acc: dict[int, float] = {}
+            for term in terms:
+                postings = self._inverted.get(term)
+                if not postings:
+                    continue
+                idf_val = self._idf[term]
+                for doc_idx, tf in postings:
+                    doc = self.documents[doc_idx]
+                    if include_pids is not None and doc.patent_id not in include_pids:
+                        continue
+                    if doc.patent_id in excl_pids or doc.entity_id in excl_eids:
+                        continue
+                    dl = self._doc_lengths[doc_idx]
+                    denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
+                    acc[doc_idx] = acc.get(doc_idx, 0.0) + idf_val * ((tf * (k1 + 1.0)) / denom)
+            return acc
+
+        target_scores = _score_terms(q_target_unique)
+        ctx_scores = _score_terms(q_ctx_unique) if (context_weight > 0.0 and q_ctx_unique) else {}
+
+        candidate_indices = set(target_scores)
+        if not (require_target_match and q_target_unique):
+            candidate_indices |= set(ctx_scores)
+
+        if not candidate_indices:
+            return []
+
+        scale = max(1, len(q_target_unique)) / max(1, len(q_ctx_unique))
+        combined: dict[int, tuple[float, float, float, float]] = {}
+        for idx in candidate_indices:
+            s_t = target_scores.get(idx, 0.0)
+            if require_target_match and q_target_unique and s_t <= 0.0:
+                continue
+            s_c = ctx_scores.get(idx, 0.0)
+            s_c_norm = s_c * scale
+            total = target_weight * s_t + context_weight * s_c_norm
+            if total > 0.0:
+                combined[idx] = (total, s_t, s_c, s_c_norm)
+
+        if not combined:
+            return []
+
+        ranked_indices = sorted(
+            combined.keys(),
+            key=lambda idx: (
+                -round(combined[idx][0], 12),
+                -round(combined[idx][1], 12),
+                self.documents[idx].entity_id,
+            ),
+        )[:top_k]
+
+        results: list[BM25SearchResult] = []
+        for rank, idx in enumerate(ranked_indices, start=1):
+            total, s_t, s_c, s_c_norm = combined[idx]
+            meta = {
+                **dict(self.documents[idx].metadata),
+                "bm25_target_score": round(s_t, 6),
+                "bm25_context_score": round(s_c, 6),
+                "bm25_context_score_normalized": round(s_c_norm, 6),
+                "bm25_lexical_strategy": "weighted_target_context",
+                "bm25_strategy_version": CONTEXTUAL_BM25_STRATEGY_VERSION,
+                "bm25_target_weight": target_weight,
+                "bm25_context_weight": context_weight,
+                "bm25_require_target_match": require_target_match,
+            }
+            results.append(
+                BM25SearchResult(
+                    candidate_id=self.documents[idx].candidate_id,
+                    rank=rank,
+                    bm25_score=total,
+                    retrieval_method="bm25",
+                    representation=self.representation,
+                    entity_id=self.documents[idx].entity_id,
+                    patent_id=self.documents[idx].patent_id,
+                    metadata=meta,
+                )
+            )
+        return results
+
 
 SUPPORTED_PATENT_BM25_REPRESENTATIONS: tuple[str, ...] = (
     "all_elements",
     "title_all_elements",
 )
+
+
+@dataclass(frozen=True)
+class ContextualBM25Config:
+    """Explicit configuration separating target-element matching from invention context."""
+
+    strategy: str = "target_only"  # target_only | weighted_target_context
+    target_weight: float = DEFAULT_BM25_TARGET_WEIGHT
+    context_weight: float = DEFAULT_BM25_CONTEXT_WEIGHT
+    require_target_match: bool = DEFAULT_BM25_REQUIRE_TARGET_MATCH
+    strategy_version: str = CONTEXTUAL_BM25_STRATEGY_VERSION
+
+    def __post_init__(self) -> None:
+        if self.strategy not in ELEMENT_LEXICAL_STRATEGIES:
+            raise ValueError(
+                f"Unsupported lexical strategy {self.strategy!r}. "
+                f"Supported: {ELEMENT_LEXICAL_STRATEGIES}"
+            )
+        if self.target_weight <= 0.0:
+            raise ValueError(f"target_weight must be positive, got {self.target_weight}.")
+        if self.context_weight < 0.0:
+            raise ValueError(f"context_weight must be non-negative, got {self.context_weight}.")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "strategy": self.strategy,
+            "strategy_version": self.strategy_version,
+            "target_weight": self.target_weight,
+            "context_weight": self.context_weight,
+            "require_target_match": self.require_target_match,
+            "formula": (
+                "S(d) = S_target(d)"
+                if self.strategy == "target_only"
+                else "S(d) = w_target * S_target(d) + w_context * (S_context(d) / max(1, |Q_c|)) * max(1, |Q_t|)"
+            ),
+            "validation_status": "baseline_phase_3_3" if self.strategy == "target_only" else "experimental_unvalidated",
+        }
+
+
+def format_element_lexical_query_preview(
+    element_name: str,
+    *,
+    lexical_strategy: str = "target_only",
+    patent_elements: Sequence[str] | None = None,
+    target_weight: float = DEFAULT_BM25_TARGET_WEIGHT,
+    context_weight: float = DEFAULT_BM25_CONTEXT_WEIGHT,
+    require_target_match: bool = DEFAULT_BM25_REQUIRE_TARGET_MATCH,
+) -> str:
+    """Human-readable deterministic preview of the effective BM25 lexical query."""
+    cleaned = element_name.strip()
+    if lexical_strategy == "target_only":
+        return f"[target_only] {cleaned}"
+    ctx_elems = [
+        e for e in dedupe_elements_preserve_order(patent_elements or ())
+        if e.strip().lower() != cleaned.lower()
+    ]
+    ctx_preview = ", ".join(ctx_elems) if ctx_elems else "(none)"
+    return (
+        f"[weighted_target_context | {CONTEXTUAL_BM25_STRATEGY_VERSION} | "
+        f"w_target={target_weight}, w_context={context_weight}, "
+        f"require_target_match={require_target_match}]\n"
+        f"Target: {cleaned}\n"
+        f"Context (distinct tokens only): {ctx_preview}"
+    )
 SUPPORTED_ELEMENT_BM25_REPRESENTATIONS: tuple[str, ...] = (
     "name_only",
     "name_definition",
@@ -595,19 +809,46 @@ class BM25SearchService:
         *,
         query_formulation: str = "element_name_only",
         patent_elements: Sequence[str] | None = None,
+        lexical_strategy: str | None = None,
+        target_weight: float = DEFAULT_BM25_TARGET_WEIGHT,
+        context_weight: float = DEFAULT_BM25_CONTEXT_WEIGHT,
+        require_target_match: bool = DEFAULT_BM25_REQUIRE_TARGET_MATCH,
         top_k: int = 50,
         patent_ids: Sequence[int] | None = None,
         exclude_patent_ids: Sequence[int] | None = None,
         exclude_element_ids: Sequence[int] | None = None,
     ) -> list[BM25SearchResult]:
-        """Search element-level BM25 corpus (1 doc per distinct ``element_id``)."""
-        query_text = build_element_lexical_query(
-            element_name,
-            query_formulation=query_formulation,
-            patent_elements=patent_elements,
+        """Search element-level BM25 corpus (1 doc per distinct ``element_id``).
+
+        - ``target_only`` preserves the exact Phase 3.3 BM25Okapi baseline.
+        - ``weighted_target_context`` (``bm25_contextual_v2``) scores target terms
+          separately from distinct shared invention-context terms so every target
+          Unsur maintains target-specific rankings.
+        """
+        eff_strategy = lexical_strategy or (
+            "weighted_target_context"
+            if query_formulation == "element_plus_all_elements"
+            else "target_only"
         )
+        if eff_strategy not in ELEMENT_LEXICAL_STRATEGIES:
+            raise ValueError(
+                f"Unsupported lexical_strategy {eff_strategy!r}. "
+                f"Supported: {ELEMENT_LEXICAL_STRATEGIES}"
+            )
+        if eff_strategy == "weighted_target_context":
+            return self.element_index.search_weighted_target_context(
+                element_name,
+                patent_elements,
+                target_weight=target_weight,
+                context_weight=context_weight,
+                require_target_match=require_target_match,
+                top_k=top_k,
+                patent_ids=patent_ids,
+                exclude_patent_ids=exclude_patent_ids,
+                exclude_entity_ids=exclude_element_ids,
+            )
         return self.element_index.search(
-            query_text,
+            element_name.strip(),
             top_k=top_k,
             patent_ids=patent_ids,
             exclude_patent_ids=exclude_patent_ids,

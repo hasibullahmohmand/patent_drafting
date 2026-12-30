@@ -84,11 +84,12 @@ def render_history_page(session: WorkbenchSession) -> None:
         rk_a = (sa.patent_retrieval_result or {}).get("final_ranking") or []
         rk_b = (sb.patent_retrieval_result or {}).get("final_ranking") or []
     else:
-        pa = ((sa.element_retrieval_result or {}).get("per_element") or {})
-        pb = ((sb.element_retrieval_result or {}).get("per_element") or {})
-        first_key = next(iter(set(pa) | set(pb)), None)
-        rk_a = (pa.get(first_key) or {}).get("final_ranking") or [] if first_key else []
-        rk_b = (pb.get(first_key) or {}).get("final_ranking") or [] if first_key else []
+        pa = sa.element_retrieval_results_by_id or ((sa.element_retrieval_result or {}).get("per_element") or {})
+        pb = sb.element_retrieval_results_by_id or ((sb.element_retrieval_result or {}).get("per_element") or {})
+        all_keys = sorted(set(pa) | set(pb))
+        chosen_key = st.selectbox("Target Element ID", all_keys, key="cmp_elem_key") if all_keys else None
+        rk_a = (pa.get(chosen_key) or {}).get("final_ranking") or [] if chosen_key else []
+        rk_b = (pb.get(chosen_key) or {}).get("final_ranking") or [] if chosen_key else []
 
     if rk_a or rk_b:
         diff = compare_two_rankings(rk_a, rk_b, label_a="A", label_b="B")

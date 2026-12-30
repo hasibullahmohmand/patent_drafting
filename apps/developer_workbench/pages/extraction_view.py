@@ -104,7 +104,11 @@ def render_extraction_page(session: WorkbenchSession) -> None:
     st.markdown("#### Extraction Configuration")
     with st.container(border=True):
         c1, c2, c3 = st.columns(3)
-        model_name = c1.text_input("Configured LLM Model", value=env_llm.model or "gpt-6.1-terra", key="ext_model")
+        model_name = c1.text_input(
+            f"Configured LLM Model ({env_llm.provider or 'openai'})",
+            value=env_llm.model or "gpt-6.1-terra",
+            key="ext_model",
+        )
         prompt_ver = c2.selectbox("Frozen Prompt Version", ["v2", "v1"], index=0, key="ext_prompt_ver")
         effort_opts = sorted(ALLOWED_REASONING_EFFORTS)
         def_effort = env_llm.reasoning_effort if env_llm.reasoning_effort in effort_opts else "medium"

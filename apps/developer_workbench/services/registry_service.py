@@ -32,6 +32,51 @@ from packages.rag.database.repositories import (
 STATUS_CACHE_PATH = Path("evaluations/developer_workbench/cache/system_status.json")
 
 
+def resolve_corpus_snapshot_hash(
+    *,
+    dsn: str | None = None,
+    env_file: Path | str = ".env",
+) -> tuple[str, bool]:
+    """Compute a lightweight read-only corpus fingerprint.
+
+    Returns ``(hash_hex16, True)`` when verified against PostgreSQL, or
+    ``("unverified", False)`` when PostgreSQL cannot be queried.
+    """
+    try:
+        with get_connection(dsn=dsn, env_file=env_file) as conn:
+            with conn.cursor() as cur:
+                counts = fetch_table_counts(cur)
+                cur.execute(
+                    """
+                    SELECT
+                        (SELECT COALESCE(MAX(id), 0) FROM patents),
+                        (SELECT COALESCE(MAX(id), 0) FROM patent_elements),
+                        (SELECT COALESCE(MAX(id), 0) FROM element_definitions),
+                        (SELECT COALESCE(MAX(id), 0) FROM patent_embeddings),
+                        (SELECT COALESCE(MAX(id), 0) FROM definition_embeddings);
+                    """
+                )
+                max_ids = [int(x) for x in (cur.fetchone() or (0, 0, 0, 0, 0))]
+                pat_cov = fetch_patent_embedding_coverage(cur)
+                def_cov = fetch_embedding_coverage(cur)
+    except Exception:
+        return "unverified", False
+
+    active_combos = [
+        (c["model_id"], c["representation_id"], c["vector_count"])
+        for c in (list(pat_cov) + list(def_cov))
+    ]
+    payload = {
+        "counts": counts,
+        "max_ids": max_ids,
+        "active_combos": sorted(active_combos),
+    }
+    digest = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:16]
+    return digest, True
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -58,7 +103,14 @@ def load_safe_env_summary(env_file: Path | str = ".env") -> dict[str, Any]:
     emb_cfg = load_embedding_config(env_file=env_file, require_base_url=False)
     rer_cfg = load_reranker_config(env_file=env_file, require_base_url=False)
     llm_cfg = load_llm_config(env_file=env_file)
-    openai_key_set = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    provider_norm = (llm_cfg.provider or "").strip().lower()
+    if provider_norm == "openrouter":
+        api_key_env_var = "OPENROUTER_API_KEY"
+        default_base_url_display = "https://openrouter.ai/api/v1 (OpenRouter)"
+    else:
+        api_key_env_var = "OPENAI_API_KEY"
+        default_base_url_display = "default (OpenAI API)"
+    api_key_set = bool(os.environ.get(api_key_env_var, "").strip())
 
     return {
         "database": {
@@ -81,10 +133,11 @@ def load_safe_env_summary(env_file: Path | str = ".env") -> dict[str, Any]:
             "provider": llm_cfg.provider or "not configured",
             "model": llm_cfg.model or "not configured",
             "reasoning_effort": llm_cfg.reasoning_effort or "default",
-            "base_url": llm_cfg.base_url or "default (OpenAI API)",
+            "base_url": llm_cfg.base_url or default_base_url_display,
             "max_tokens": llm_cfg.max_tokens,
             "timeout_seconds": llm_cfg.timeout_seconds,
-            "api_key_configured": openai_key_set,
+            "api_key_env_var": api_key_env_var,
+            "api_key_configured": api_key_set,
         },
     }
 

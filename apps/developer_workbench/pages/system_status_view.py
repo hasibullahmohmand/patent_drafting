@@ -96,7 +96,9 @@ def render_system_status_page() -> None:
             st.markdown(
                 f"- Provider: `{env_safe['llm']['provider']}`\n"
                 f"- Model: `{env_safe['llm']['model']}`\n"
+                f"- Base URL: `{env_safe['llm']['base_url']}`\n"
                 f"- Reasoning effort: `{env_safe['llm']['reasoning_effort']}`\n"
+                f"- API Key env var: `{env_safe['llm'].get('api_key_env_var', 'OPENAI_API_KEY')}`\n"
                 f"- API Key configured: `{configured}` *(value never displayed)*"
             )
             st.caption(llm.get("note") or "No paid LLM call is performed during status checks.")

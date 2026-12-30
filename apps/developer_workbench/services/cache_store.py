@@ -25,6 +25,16 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_UNVERIFIED_CORPUS_HASHES = frozenset({"", "unknown", "unverified", "none"})
+
+
+def is_verified_corpus_hash(corpus_snapshot_hash: str | None) -> bool:
+    """Return True only when a non-empty, verified corpus fingerprint is provided."""
+    if not corpus_snapshot_hash:
+        return False
+    return corpus_snapshot_hash.strip().lower() not in _UNVERIFIED_CORPUS_HASHES
+
+
 def _strip_volatile_fields(obj: Any) -> Any:
     """Remove Cloudflare tunnel URLs and secrets before computing cache keys."""
     if isinstance(obj, Mapping):

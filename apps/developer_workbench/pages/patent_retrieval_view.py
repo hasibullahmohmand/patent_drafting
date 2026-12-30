@@ -8,7 +8,10 @@ import streamlit as st
 from apps.developer_workbench.components.metric_help import metric_tooltip_text
 from apps.developer_workbench.components.ranking_tables import render_five_tab_rankings
 from apps.developer_workbench.services.cache_store import WorkbenchCacheStore
-from apps.developer_workbench.services.registry_service import load_cached_system_status
+from apps.developer_workbench.services.registry_service import (
+    load_cached_system_status,
+    resolve_corpus_snapshot_hash,
+)
 from apps.developer_workbench.services.retrieval_service import (
     PatentRetrievalParams,
     WorkbenchRetrievalService,
@@ -55,7 +58,11 @@ def render_patent_retrieval_page(session: WorkbenchSession) -> None:
     title = session.invention_title
     cache = WorkbenchCacheStore()
     sys_status = load_cached_system_status() or {}
-    corpus_hash = (sys_status.get("postgres") or {}).get("corpus_snapshot_hash", "unknown")
+    corpus_hash, corpus_verified = resolve_corpus_snapshot_hash()
+    if not corpus_verified:
+        cached_hash = (sys_status.get("postgres") or {}).get("corpus_snapshot_hash")
+        if cached_hash:
+            corpus_hash = cached_hash
     emb_fp = (sys_status.get("embedding_service") or {}).get("instance_fingerprint")
 
     with st.container(border=True):

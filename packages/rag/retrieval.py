@@ -151,6 +151,7 @@ class ElementRetrievalResponse:
                     "file_name": r.file_name,
                     "title": r.title,
                     "matched_definition_id": r.matched_definition_id,
+                    "all_elements": list(getattr(r, "all_elements", ())),
                     "definitions": list(r.definitions),
                     "cosine_distance": round(r.cosine_distance, 6),
                     "cosine_similarity": round(r.cosine_similarity, 6),

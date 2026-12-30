@@ -791,7 +791,8 @@ def search_similar_elements_knn(
                     de.definition_id,
                     de.embedded_text,
                     (de.embedding <=> %s::vector) AS cosine_distance,
-                    (1.0 - (de.embedding <=> %s::vector)) AS cosine_similarity
+                    (1.0 - (de.embedding <=> %s::vector)) AS cosine_similarity,
+                    p.all_elements
                 FROM definition_embeddings de
                 JOIN element_definitions ed ON ed.id = de.definition_id
                 JOIN patent_elements pe ON pe.id = ed.element_id
@@ -812,7 +813,8 @@ def search_similar_elements_knn(
                 definition_id,
                 embedded_text,
                 cosine_distance,
-                cosine_similarity
+                cosine_similarity,
+                all_elements
             FROM ranked
             ORDER BY cosine_distance ASC, element_id ASC
             LIMIT %s;
@@ -865,6 +867,7 @@ def search_similar_elements_knn(
                 "embedded_text": str(row[8]),
                 "cosine_distance": float(row[9]),
                 "cosine_similarity": float(row[10]),
+                "all_elements": tuple(str(e) for e in (row[11] or ())) if len(row) > 11 else (),
                 "definitions": defs_by_element.get(int(row[0]), []),
             }
             for row in ranked_rows
@@ -887,7 +890,8 @@ def search_similar_elements_knn(
             ed.definition,
             ed.source_position,
             ed.source_rows,
-            ed.source_provenance
+            ed.source_provenance,
+            p.all_elements
         FROM definition_embeddings de
         JOIN element_definitions ed ON ed.id = de.definition_id
         JOIN patent_elements pe ON pe.id = ed.element_id
@@ -915,6 +919,7 @@ def search_similar_elements_knn(
             "embedded_text": str(row[8]),
             "cosine_distance": float(row[9]),
             "cosine_similarity": float(row[10]),
+            "all_elements": tuple(str(e) for e in (row[15] or ())) if len(row) > 15 else (),
             "definitions": [
                 {
                     "definition_id": int(row[7]),
