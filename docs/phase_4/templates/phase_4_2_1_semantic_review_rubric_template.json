@@ -1,0 +1,95 @@
+{
+  "rubric_version": "ka_semantic_review_rubric_v1",
+  "created_at": "2026-12-29T20:00:12.046899+00:00",
+  "evaluation_disclaimer": "Automated deterministic checks verify schema validity, reference ID membership, and quote matching ONLY — they are NOT semantic correctness assessments or expert-confirmed judgments. Do NOT compute Precision, Recall, or F1 without an independently prepared and reviewed ground truth.",
+  "case_id": "TEMPLATE",
+  "invention_scope_id": "TEMPLATE_SESSION",
+  "target_element_id": "E00",
+  "target_element_name": "(replace with target canonical name)",
+  "packet_run_id": "TEMPLATE_RUN",
+  "packet_execution_status": "pending_live_pilot",
+  "packet_readiness_state": "missing_input",
+  "deterministic_validation_is_valid": null,
+  "deterministic_validation_issues_count": 0,
+  "rubric_dimensions": {
+    "source_groundedness": {
+      "label": "Source Groundedness",
+      "options": [
+        "grounded",
+        "partially_grounded",
+        "ungrounded",
+        "not_applicable"
+      ],
+      "description": "Is the assertion supported by the cited permitted invention document or historical Tanım?"
+    },
+    "technical_relevance": {
+      "label": "Technical Relevance",
+      "options": [
+        "high",
+        "medium",
+        "low",
+        "irrelevant"
+      ],
+      "description": "Is the item technically relevant to the target Unsur in the context of the invention?"
+    },
+    "technical_correctness": {
+      "label": "Technical Correctness",
+      "options": [
+        "correct",
+        "partially_correct",
+        "incorrect",
+        "unverifiable"
+      ],
+      "description": "Is the technical statement accurate (requires human/expert judgment, not just citation checks)?"
+    },
+    "applicability_judgment": {
+      "label": "Applicability Judgment",
+      "options": [
+        "appropriate",
+        "overclaimed",
+        "underclaimed",
+        "inapplicable"
+      ],
+      "description": "Is the claimed applicability status calibrated to the invention evidence?"
+    },
+    "source_attribution_quality": {
+      "label": "Source Attribution",
+      "options": [
+        "accurate",
+        "incomplete",
+        "misattributed",
+        "missing"
+      ],
+      "description": "Do ref IDs, document IDs, historical definition IDs, and quotes accurately attribute the claim?"
+    },
+    "redundancy_flag": {
+      "label": "Redundancy",
+      "options": [
+        "unique",
+        "minor_overlap",
+        "redundant_duplicate"
+      ],
+      "description": "Does the item add distinct value or repeat another item within the same packet?"
+    },
+    "unsupported_historical_transfer": {
+      "label": "Unsupported Historical Detail Transfer",
+      "options": [
+        "none",
+        "subtle_transfer",
+        "clear_unsupported_transfer"
+      ],
+      "description": "Does a historical dimension, material, component, or mechanism leak in as an invention fact?"
+    },
+    "tanim_generation_usefulness": {
+      "label": "Usefulness for Future Tanım Generation",
+      "options": [
+        "high",
+        "medium",
+        "low",
+        "harmful_or_misleading"
+      ],
+      "description": "How useful (or risky) is this item as input to the future per-Unsur Tanım Generation stage?"
+    }
+  },
+  "rows": []
+}

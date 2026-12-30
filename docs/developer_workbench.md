@@ -65,8 +65,8 @@ flowchart LR
 | 7. Patent Selection | Implemented | Manual / Top-N selection in `session_state.py` |
 | 8. Element-Level Retrieval | Implemented | All 5 definition reps × 4 pre-Top-K scopes |
 | 9. Historical Tanım Selection | Implemented | Structured evidence bundle (no generation) |
-| 10. Knowledge Aggregation | **Planned (Disabled)** | Future Phase 4 |
-| 11. Tanım Generation | **Planned (Disabled)** | `packages/agents/element_definitions.py` (0-byte stub) |
+| 10. Knowledge Aggregation | Implemented (Phase 4.1) | `packages/agents/knowledge_aggregation.py`, `pages/knowledge_aggregation_view.py` |
+| 11. Tanım Generation | Implemented (Phase 4.3 MVP) | `packages/agents/element_definitions.py`, `packages/graphs/tanim_generation_workflow.py`, `pages/tanim_generation_view.py` |
 | 12. Tanım Evaluation | **Planned (Disabled)** | `packages/agents/critic.py` (0-byte stub) |
 | 13. İstem Generation | **Planned (Disabled)** | `packages/agents/claims.py` (0-byte stub) |
 
@@ -102,13 +102,15 @@ flowchart LR
 
 ## Cache & Checkpoint Behavior
 
-All developer workbench cache files, uploads, saved sessions, and blinded annotations live under gitignored **`evaluations/developer_workbench/`**:
+All developer workbench cache files, uploads, saved sessions, incremental per-Unsur state, and blinded annotations live under gitignored **`evaluations/developer_workbench/`**:
 
 - **URL-independence:** Ephemeral Cloudflare tunnel URLs and secret keys are stripped before SHA-256 cache-key computation.
-- **Query vector reuse:** Cached under `cache/query_vectors/index.json` keyed by `(model_key, model_identity, model_revision, formatted_query_text, instruction)` — reused across candidate representations (`all_elements` vs `title_all_elements`, `name_only` vs `full_context`).
-- **BGE score reuse:** Reuses `RerankerScoreCache` (`cache/bge_scores.json`).
+- **Stable per-Unsur persistence (v2):** Element retrieval results (`element_retrieval_results_by_id`) and historical Tanım selections (`selected_historical_definitions_by_id`) are keyed strictly by `target_element_id` (`E01`, `E02`, …) and persisted atomically under `state_store/<session_id>/` for interruption/resume and restart recovery without inference.
+- **Independent per-Unsur cache (`element_retrieval_item_v2`):** Each target is cached separately. Shared `all_invention_elements` only invalidates contextual queries (`element_plus_all_elements` or `weighted_target_context`); `scope_patent_ids` only invalidates filtered scopes, leaving `entire_corpus` untouched.
+- **Corpus snapshot safety:** `resolve_corpus_snapshot_hash()` computes a lightweight read-only PostgreSQL fingerprint; `"unknown"` / `"unverified"` hashes are refused for silent cache reuse.
+- **Query vector & BGE reuse:** Cached under `cache/query_vectors/index.json` and `cache/bge_scores.json` — reused across candidate representations and ranking configs.
 - **Unknown-revision guard:** If `model_revision` is `"unknown"` and the active server `instance_fingerprint` differs from the cached entry, returns `UNKNOWN_REVISION_MISMATCH` rather than silently reusing incompatible scores.
-- **Staleness tracking:** Upstream changes mark downstream stages `STALE` in the sidebar without deleting prior outputs.
+- **Staleness & Phase 4.1/4.3 contracts:** Dependency tracking marks individual target results, selections, Branch A (`tanim_historical_general_def_v1`), Branch B (`tanim_case_specific_adaptation_v1`), and Final Synthesis (`tanim_final_synthesis_v1`) `stale` independently when only their own dependencies change. Reference-number edits re-render drafts with `0` LLM calls and flag affected approvals for renewed review. See [`docs/phase_4/phase_4_3_two_branch_tanim_generation_mvp.md`](phase_4/phase_4_3_two_branch_tanim_generation_mvp.md) for the Phase 4.3 two-branch MVP architecture and deferred roadmap.
 
 ---
 
@@ -140,4 +142,4 @@ $env:PYTHONPATH='.'
 .venv\Scripts\python.exe -m unittest discover -s tests/unit/graphs -p "test_*.py"
 ```
 
-Verified result: **153 / 153 unit tests passing** (22 new workbench/Phase 3.5 tests + 131 existing regression tests).
+Verified result: **209 / 209 unit tests passing** (`68` workbench incl. Phase 4.3 tests + `69` evaluation + `58` rag + `14` graphs).
