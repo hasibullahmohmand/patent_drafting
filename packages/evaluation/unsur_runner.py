@@ -45,6 +45,7 @@ from packages.models.llms.openai_adapter import (
     DEFAULT_OPENAI_MODEL,
     DEFAULT_REASONING_EFFORT,
 )
+from packages.models.llms.openrouter_adapter import DEFAULT_OPENROUTER_MODEL
 from packages.prompts.unsur_extraction import (
     DEFAULT_UNSUR_EXTRACTION_PROMPT_VERSION,
     load_unsur_extraction_prompt,
@@ -557,9 +558,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.authorize_external_api:
         print(
             "ABORTED: External API transmission is not authorized.\n"
-            "Real TUSAŞ patent documents/images were NOT sent to OpenAI.\n"
+            "Real TUSAŞ patent documents/images were NOT sent to the configured LLM API.\n"
             "Re-run with --authorize-external-api once the project owner authorizes "
-            "external processing and OPENAI_API_KEY is configured in .env."
+            "external processing and OPENAI_API_KEY (or OPENROUTER_API_KEY) is configured in .env."
         )
         return 2
 
@@ -588,7 +589,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         selected_ids = list(dict.fromkeys(args.patent))
     base_cfg = load_llm_config()
     provider = (args.provider or base_cfg.provider or "openai").strip().lower()
-    model = (args.model or base_cfg.model or (DEFAULT_OPENAI_MODEL if provider == "openai" else "")).strip()
+    default_model = (
+        DEFAULT_OPENAI_MODEL
+        if provider == "openai"
+        else (DEFAULT_OPENROUTER_MODEL if provider == "openrouter" else "")
+    )
+    model = (args.model or base_cfg.model or default_model).strip()
     effort = args.reasoning_effort or base_cfg.reasoning_effort or (
         DEFAULT_REASONING_EFFORT if provider == "openai" and model.startswith(DEFAULT_OPENAI_MODEL) else None
     )
@@ -603,7 +609,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         timeout_seconds=base_cfg.timeout_seconds,
         max_retries=base_cfg.max_retries,
         store=base_cfg.store,
-        use_responses_api=base_cfg.use_responses_api,
+        use_responses_api=(False if provider == "openrouter" else base_cfg.use_responses_api),
     )
     llm = create_chat_model(cfg)
 

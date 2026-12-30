@@ -122,8 +122,9 @@ def load_llm_config(env_file: Path | str | None = None) -> LLMConfig:
     max_retries = int(raw_retries) if raw_retries else 2
 
     store = _parse_bool_env(os.environ.get("LLM_STORE", ""), default=False)
+    default_use_responses = provider.lower() != "openrouter"
     use_responses_api = _parse_bool_env(
-        os.environ.get("LLM_USE_RESPONSES_API", ""), default=True
+        os.environ.get("LLM_USE_RESPONSES_API", ""), default=default_use_responses
     )
 
     return LLMConfig(
@@ -150,7 +151,12 @@ def create_chat_model(config: LLMConfig | None = None) -> StructuredChatModel:
 
         return create_openai_chat_model(resolved)
 
+    if provider == "openrouter":
+        from packages.models.llms.openrouter_adapter import create_openrouter_chat_model
+
+        return create_openrouter_chat_model(resolved)
+
     raise NotImplementedError(
         f"Provider {resolved.provider!r} is not implemented yet "
-        f"(model={resolved.model!r}). Supported providers: 'openai'."
+        f"(model={resolved.model!r}). Supported providers: 'openai', 'openrouter'."
     )
