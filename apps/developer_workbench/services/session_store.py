@@ -11,6 +11,366 @@ from typing import Any, Mapping, Sequence
 from apps.developer_workbench.state.session_state import WorkbenchSession
 
 DEFAULT_SESSIONS_DIR = Path("evaluations/developer_workbench/sessions")
+DEFAULT_STATE_STORE_DIR = Path("evaluations/developer_workbench/state_store")
+
+
+def _safe_filename(raw: str) -> str:
+    return "".join(c if (c.isalnum() or c in "_-") else "_" for c in str(raw))
+
+
+def _write_json_atomic(path: Path, payload: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def save_target_retrieval_record(
+    session_id: str,
+    target_element_id: str,
+    record_dict: Mapping[str, Any],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    """Atomically persist one target Unsur's retrieval record for interruption/resume safety."""
+    path = Path(state_dir) / _safe_filename(session_id) / "element_retrieval" / f"{_safe_filename(target_element_id)}.json"
+    return _write_json_atomic(path, dict(record_dict))
+
+
+def load_session_retrieval_records(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, dict[str, Any]]:
+    """Load all incrementally persisted per-Unsur retrieval records for a session."""
+    folder = Path(state_dir) / _safe_filename(session_id) / "element_retrieval"
+    if not folder.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(folder.glob("*.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                tid = str(doc.get("target_element_id") or p.stem)
+                out[tid] = doc
+        except Exception:
+            continue
+    return out
+
+
+def save_target_selections(
+    session_id: str,
+    selections_by_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    """Atomically persist all per-Unsur historical Tanım selections keyed by ``target_element_id``."""
+    path = Path(state_dir) / _safe_filename(session_id) / "selected_historical_definitions.json"
+    payload = {
+        "schema_version": "historical_tanim_selection_v2",
+        "session_id": session_id,
+        "selections_by_id": {
+            str(tid): [dict(rec) for rec in recs]
+            for tid, recs in selections_by_id.items()
+        },
+    }
+    return _write_json_atomic(path, payload)
+
+
+def load_session_selections(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, list[dict[str, Any]]]:
+    """Recover previously persisted per-Unsur historical Tanım selections without inference."""
+    path = Path(state_dir) / _safe_filename(session_id) / "selected_historical_definitions.json"
+    if not path.is_file():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    raw = doc.get("selections_by_id") if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    return {str(tid): list(recs) for tid, recs in raw.items() if isinstance(recs, list)}
+
+
+def validate_selections_anti_leakage(
+    selections_by_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    excluded_patent_ids: Sequence[int],
+) -> None:
+    """Reject any selected historical definition belonging to an excluded source patent."""
+    excluded = {int(pid) for pid in excluded_patent_ids}
+    if not excluded:
+        return
+    for tid, recs in selections_by_id.items():
+        for rec in recs:
+            pid = rec.get("historical_patent_id", rec.get("patent_id"))
+            if pid is not None and int(pid) in excluded:
+                raise ValueError(
+                    f"Data leakage detected in selected historical definitions for {tid!r}: "
+                    f"excluded historical_patent_id={int(pid)} "
+                    f"(def_id={rec.get('historical_definition_id', rec.get('definition_id'))})."
+                )
+
+
+def save_target_knowledge_packet(
+    session_id: str,
+    target_element_id: str,
+    packet_dict: Mapping[str, Any],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    """Atomically persist one target Unsur's Knowledge Aggregation packet (plus history copy)."""
+    base = Path(state_dir) / _safe_filename(session_id) / "knowledge_packets"
+    latest_path = base / f"{_safe_filename(target_element_id)}.json"
+    _write_json_atomic(latest_path, dict(packet_dict))
+    run_id = _safe_filename(str(packet_dict.get("packet_run_id") or "run"))
+    hist_path = base / "history" / _safe_filename(target_element_id) / f"{run_id}.json"
+    _write_json_atomic(hist_path, dict(packet_dict))
+    return latest_path
+
+
+def load_session_knowledge_packets(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, dict[str, Any]]:
+    """Recover persisted latest Knowledge Aggregation packets keyed by ``target_element_id``."""
+    folder = Path(state_dir) / _safe_filename(session_id) / "knowledge_packets"
+    if not folder.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(folder.glob("*.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                tid = str(doc.get("target_element_id") or p.stem)
+                out[tid] = doc
+        except Exception:
+            continue
+    return out
+
+
+def save_knowledge_review_annotations(
+    session_id: str,
+    annotations_by_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    """Atomically persist human review annotations separately from original LLM packets."""
+    path = Path(state_dir) / _safe_filename(session_id) / "knowledge_review_annotations.json"
+    payload = {
+        "schema_version": "knowledge_review_v1",
+        "session_id": session_id,
+        "annotations_by_id": {
+            str(tid): [dict(rec) for rec in recs]
+            for tid, recs in annotations_by_id.items()
+        },
+    }
+    return _write_json_atomic(path, payload)
+
+
+def load_knowledge_review_annotations(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, list[dict[str, Any]]]:
+    path = Path(state_dir) / _safe_filename(session_id) / "knowledge_review_annotations.json"
+    if not path.is_file():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    raw = doc.get("annotations_by_id") if isinstance(doc, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    return {str(tid): list(recs) for tid, recs in raw.items() if isinstance(recs, list)}
+
+
+# ---------------------------------------------------------------------------
+# Phase 4.3 Two-Branch Tanım Generation Per-Unsur Persistence Helpers
+# ---------------------------------------------------------------------------
+
+def _tanim_base_dir(session_id: str, state_dir: Path | str = DEFAULT_STATE_STORE_DIR) -> Path:
+    return Path(state_dir) / _safe_filename(session_id) / "tanim_generation"
+
+
+def save_reference_mappings(
+    session_id: str,
+    mappings_by_id: Mapping[str, Mapping[str, Any]],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    path = _tanim_base_dir(session_id, state_dir) / "reference_mappings.json"
+    return _write_json_atomic(
+        path,
+        {
+            "session_id": session_id,
+            "mappings_by_id": {str(k): dict(v) for k, v in mappings_by_id.items()},
+        },
+    )
+
+
+def load_reference_mappings(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, dict[str, Any]]:
+    path = _tanim_base_dir(session_id, state_dir) / "reference_mappings.json"
+    if not path.is_file():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        raw = doc.get("mappings_by_id") if isinstance(doc, dict) else None
+        return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_target_historical_general_def(
+    session_id: str,
+    target_element_id: str,
+    output_dict: Mapping[str, Any],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    base = _tanim_base_dir(session_id, state_dir) / "historical_general_defs"
+    latest = base / f"{_safe_filename(target_element_id)}.json"
+    _write_json_atomic(latest, dict(output_dict))
+    run_id = _safe_filename(str(output_dict.get("branch_run_id") or "run"))
+    _write_json_atomic(base / "history" / _safe_filename(target_element_id) / f"{run_id}.json", dict(output_dict))
+    return latest
+
+
+def load_session_historical_general_defs(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, dict[str, Any]]:
+    folder = _tanim_base_dir(session_id, state_dir) / "historical_general_defs"
+    if not folder.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(folder.glob("*.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                out[str(doc.get("target_element_id") or p.stem)] = doc
+        except Exception:
+            continue
+    return out
+
+
+def save_target_case_specific_adaptation(
+    session_id: str,
+    target_element_id: str,
+    output_dict: Mapping[str, Any],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    base = _tanim_base_dir(session_id, state_dir) / "case_specific_adaptations"
+    latest = base / f"{_safe_filename(target_element_id)}.json"
+    _write_json_atomic(latest, dict(output_dict))
+    run_id = _safe_filename(str(output_dict.get("branch_run_id") or "run"))
+    _write_json_atomic(base / "history" / _safe_filename(target_element_id) / f"{run_id}.json", dict(output_dict))
+    return latest
+
+
+def load_session_case_specific_adaptations(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, dict[str, Any]]:
+    folder = _tanim_base_dir(session_id, state_dir) / "case_specific_adaptations"
+    if not folder.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(folder.glob("*.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                out[str(doc.get("target_element_id") or p.stem)] = doc
+        except Exception:
+            continue
+    return out
+
+
+def save_target_generated_tanim(
+    session_id: str,
+    target_element_id: str,
+    record_dict: Mapping[str, Any],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    base = _tanim_base_dir(session_id, state_dir) / "generated_tanims"
+    latest = base / f"{_safe_filename(target_element_id)}.json"
+    _write_json_atomic(latest, dict(record_dict))
+    run_id = _safe_filename(str(record_dict.get("tanim_run_id") or "run"))
+    _write_json_atomic(base / "history" / _safe_filename(target_element_id) / f"{run_id}.json", dict(record_dict))
+    return latest
+
+
+def load_session_generated_tanims(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, dict[str, Any]]:
+    folder = _tanim_base_dir(session_id, state_dir) / "generated_tanims"
+    if not folder.is_dir():
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in sorted(folder.glob("*.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(doc, dict):
+                out[str(doc.get("target_element_id") or p.stem)] = doc
+        except Exception:
+            continue
+    return out
+
+
+def save_tanim_reviews_and_approvals(
+    session_id: str,
+    decisions_by_id: Mapping[str, Sequence[Mapping[str, Any]]],
+    approved_by_id: Mapping[str, Mapping[str, Any]],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    path = _tanim_base_dir(session_id, state_dir) / "reviews_and_approvals.json"
+    return _write_json_atomic(
+        path,
+        {
+            "schema_version": "tanim_review_v1",
+            "session_id": session_id,
+            "decisions_by_id": {str(k): [dict(x) for x in v] for k, v in decisions_by_id.items()},
+            "approved_by_id": {str(k): dict(v) for k, v in approved_by_id.items()},
+        },
+    )
+
+
+def load_tanim_reviews_and_approvals(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+    path = _tanim_base_dir(session_id, state_dir) / "reviews_and_approvals.json"
+    if not path.is_file():
+        return {}, {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            return {}, {}
+        raw_dec = doc.get("decisions_by_id") or {}
+        raw_app = doc.get("approved_by_id") or {}
+        decs = {str(k): list(v) for k, v in raw_dec.items() if isinstance(v, list)}
+        apps = {str(k): dict(v) for k, v in raw_app.items() if isinstance(v, dict)}
+        return decs, apps
+    except Exception:
+        return {}, {}
 
 
 def save_session(

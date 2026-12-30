@@ -1,5 +1,21 @@
 """Evaluation utilities for the ARIES MVP (Phase 2.2 Unsur extraction)."""
 
+from packages.evaluation.knowledge_review_rubric import (
+    CATEGORY_NAMES,
+    CSV_COLUMNS,
+    EVALUATION_DISCLAIMER,
+    RUBRIC_DIMENSIONS,
+    RUBRIC_SCHEMA_VERSION,
+    KnowledgeItemReviewRow,
+    KnowledgePacketReviewSheet,
+    build_blank_rubric_template,
+    build_packet_review_sheet,
+    export_review_sheet_csv,
+    export_review_sheet_json,
+    load_review_sheet_json,
+    render_review_sheet_csv_text,
+    summarize_human_review_sheet,
+)
 from packages.evaluation.unsur_cases import (
     SUPPORTED_PATENT_IDS,
     ExpertElement,
@@ -26,6 +42,11 @@ from packages.evaluation.unsur_comparison import (
 )
 
 __all__ = [
+    "CATEGORY_NAMES",
+    "CSV_COLUMNS",
+    "EVALUATION_DISCLAIMER",
+    "RUBRIC_DIMENSIONS",
+    "RUBRIC_SCHEMA_VERSION",
     "SUPPORTED_PATENT_IDS",
     "AggregateMetrics",
     "ComparisonRow",
@@ -34,16 +55,25 @@ __all__ = [
     "ExpertElement",
     "ExpertReference",
     "HierarchyEvaluation",
+    "KnowledgeItemReviewRow",
+    "KnowledgePacketReviewSheet",
     "MetricCounts",
     "PatentComparisonResult",
     "PatentEvaluationCase",
     "assert_allowed_model_input_path",
+    "build_blank_rubric_template",
+    "build_packet_review_sheet",
     "compare_elements",
     "compute_aggregate_metrics",
+    "export_review_sheet_csv",
+    "export_review_sheet_json",
     "extract_bbf_text",
     "extract_docx_paragraphs",
     "load_expert_reference",
     "load_patent_evaluation_case",
+    "load_review_sheet_json",
     "normalize_for_match",
+    "render_review_sheet_csv_text",
+    "summarize_human_review_sheet",
     "validate_source_evidence",
 ]

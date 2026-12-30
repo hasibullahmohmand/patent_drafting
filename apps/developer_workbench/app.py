@@ -29,9 +29,11 @@ from apps.developer_workbench.pages.extraction_view import render_extraction_pag
 from apps.developer_workbench.pages.history_view import render_history_page
 from apps.developer_workbench.pages.home import render_home_page
 from apps.developer_workbench.pages.intake_view import render_intake_page
+from apps.developer_workbench.pages.knowledge_aggregation_view import render_knowledge_aggregation_page
 from apps.developer_workbench.pages.patent_retrieval_view import render_patent_retrieval_page
 from apps.developer_workbench.pages.reports_view import render_reports_page
 from apps.developer_workbench.pages.system_status_view import render_system_status_page
+from apps.developer_workbench.pages.tanim_generation_view import render_tanim_generation_page
 from apps.developer_workbench.state.session_state import WORKFLOW_STAGES, WorkbenchSession
 
 
@@ -61,6 +63,10 @@ def _render_workflow_main(session: WorkbenchSession) -> None:
         render_patent_retrieval_page(session)
     elif stage in (8, 9):
         render_element_retrieval_page(session)
+    elif stage == 10:
+        render_knowledge_aggregation_page(session)
+    elif stage == 11:
+        render_tanim_generation_page(session)
     else:
         meta = next((s for s in WORKFLOW_STAGES if s["id"] == stage), {})
         st.info(f"**{meta.get('label', f'Stage {stage}')}** is planned for a future phase (`{meta.get('stub_path', 'TBD')}`).")
@@ -96,7 +102,7 @@ def main() -> None:
         render_system_status_page()
     elif view == "workflow":
         if session.show_inspector:
-            main_col, insp_col = st.columns([2.25, 1.0], gap="medium")
+            main_col, insp_col = st.columns([3.0, 1.0], gap="small")
             with main_col:
                 _render_workflow_main(session)
             with insp_col:

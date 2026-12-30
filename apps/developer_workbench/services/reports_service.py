@@ -30,6 +30,8 @@ class DiscoveredReport:
 
 def _categorize_report(rel_path: str) -> tuple[str, str]:
     lp = rel_path.lower().replace("\\", "/")
+    if lp.startswith("docs/phase_4/"):
+        return "Phase 4 — Knowledge & Tanım Generation", "Phase 4"
     if lp.startswith("docs/phase_3/"):
         return "Phase 3 — Retrieval & Reranking", "Phase 3"
     if lp.startswith("docs/phase_2/"):

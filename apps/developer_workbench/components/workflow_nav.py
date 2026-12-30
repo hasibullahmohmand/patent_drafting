@@ -55,6 +55,7 @@ def render_workflow_sidebar(session: WorkbenchSession) -> None:
 
         st.divider()
         st.caption("Legend: `● Done` · `◐ Stale` · `○ Empty` · `⊘ Planned`")
-        if st.button("Toggle Architecture Inspector", key="sidebar_toggle_inspector", width="stretch"):
+        toggle_label = "Hide Architecture Inspector" if session.show_inspector else "Show Architecture Inspector"
+        if st.button(toggle_label, key="sidebar_toggle_inspector", width="stretch"):
             session.show_inspector = not session.show_inspector
             st.rerun()

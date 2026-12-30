@@ -21,6 +21,19 @@ from packages.evaluation.contextual_benchmark import (
     estimate_phase35_workload,
     run_phase35_benchmark,
 )
+from packages.evaluation.knowledge_aggregation_benchmark import (
+    REFERENCE_POLICIES,
+    KnowledgeAggregationExperimentConfig,
+    discover_ka_experiment_runs,
+)
+from packages.evaluation.tanim_generation_benchmark import (
+    ARCHITECTURE_MODES,
+    CASE_SPECIFIC_MODALITIES,
+    HISTORICAL_SOURCE_MODES,
+    TanimExperimentConfig,
+    compare_saved_tanim_runs,
+    discover_tanim_experiment_runs,
+)
 from packages.models.embeddings.factory import DEFAULT_PATENT_MODEL_KEYS
 from packages.models.rerankers.config import load_reranker_config
 from packages.models.rerankers.factory import create_reranker_provider
@@ -30,12 +43,14 @@ from packages.rag.search.reranking import CrossEncoderRerankingService
 
 def render_benchmark_lab_page() -> None:
     st.markdown("### ⚗️ Benchmark Lab — Phase 3.5 & Offline Evaluation")
-    tab_batch, tab_interactive, tab_offline, tab_blind = st.tabs(
+    tab_batch, tab_interactive, tab_offline, tab_blind, tab_ka, tab_tanim = st.tabs(
         [
             "Phase 3.5 Batch Benchmark",
             "Interactive Single Query",
             "Offline Results (Phases 3.2–3.5)",
             "Blinded Relevance Review (0–3)",
+            "Knowledge Aggregation Lab (Phase 4.1)",
+            "Tanım Generation Lab (Phase 4.3)",
         ]
     )
 
@@ -74,11 +89,20 @@ def render_benchmark_lab_page() -> None:
                 pat_qforms, pat_creps = ["all_elements"], ["all_elements"]
 
             if task in {"element", "both"}:
-                e1, e2 = st.columns(2)
-                elem_qforms = e1.multiselect("Element Query Formulations", ["element_name_only", "element_plus_all_elements"], default=["element_name_only"], key="p35_eqf")
+                e1, e2, e3 = st.columns(3)
+                elem_qforms = e1.multiselect("Element Semantic Query Formulations", ["element_name_only", "element_plus_all_elements"], default=["element_name_only"], key="p35_eqf")
                 elem_creps = e2.multiselect("Element Candidate Reps", list(ELEMENT_CANDIDATE_REPRESENTATIONS), default=list(ELEMENT_CANDIDATE_REPRESENTATIONS), key="p35_ecr")
+                elem_lex_strat = e3.selectbox("Element BM25 Strategy", ["target_only", "weighted_target_context"], index=0, key="p35_bm25_strat")
+                if elem_lex_strat == "weighted_target_context":
+                    bw1, bw2, bw3 = st.columns(3)
+                    p35_tw = bw1.number_input("BM25 Target Weight (exp.)", min_value=0.1, max_value=5.0, value=1.0, step=0.1, key="p35_bm25_tw")
+                    p35_cw = bw2.number_input("BM25 Context Weight (exp.)", min_value=0.0, max_value=2.0, value=0.25, step=0.05, key="p35_bm25_cw")
+                    p35_req_t = bw3.checkbox("Require Target Match", value=True, key="p35_bm25_req_t")
+                else:
+                    p35_tw, p35_cw, p35_req_t = 1.0, 0.25, True
             else:
                 elem_qforms, elem_creps = ["element_name_only"], ["name_only"]
+                elem_lex_strat, p35_tw, p35_cw, p35_req_t = "target_only", 1.0, 0.25, True
 
             r1, r2, r3, r4 = st.columns(4)
             methods = r1.multiselect("Methods", ["semantic", "bm25", "hybrid_rrf"], default=["semantic"] if stage == "semantic_representation_isolation" else ["hybrid_rrf"], key="p35_methods")
@@ -97,6 +121,10 @@ def render_benchmark_lab_page() -> None:
                 patent_candidate_representations=tuple(pat_creps) or ("all_elements",),
                 element_query_formulations=tuple(elem_qforms) or ("element_name_only",),
                 element_candidate_representations=tuple(elem_creps) or ("name_only",),
+                lexical_element_strategy=elem_lex_strat,
+                bm25_target_weight=float(p35_tw),
+                bm25_context_weight=float(p35_cw),
+                bm25_require_target_match=bool(p35_req_t),
                 retrieval_methods=tuple(methods) or ("semantic",),
                 top_k=int(top_k),
                 enable_bge=bool(bge_en),
@@ -241,3 +269,111 @@ def render_benchmark_lab_page() -> None:
                 csv_out = export_annotations_csv(ds_name)
                 if csv_out:
                     st.download_button("Export Annotations CSV (UTF-8-SIG)", data=csv_out, file_name=f"{ds_name}_annotations.csv")
+
+    with tab_ka:
+        st.markdown("#### Knowledge Aggregation Experiment Lab (Phase 4.1)")
+        st.caption(
+            "Configure reproducible comparisons across models, prompt versions, and historical reference "
+            "policies (`manual_selected`, `top_3`, `top_5`, `top_10`, `invention_only_control`). "
+            "Engineering metrics ONLY — **NOT** technical correctness or Precision/Recall/F1."
+        )
+        with st.container(border=True):
+            kc1, kc2, kc3 = st.columns(3)
+            ka_run_name = kc1.text_input("Experiment Run Name", value="ka_exp_p0485_v1", key="ka_lab_run")
+            ka_case_id = kc2.text_input("Case ID", value="P0485", key="ka_lab_case")
+            ka_targets_raw = kc3.text_input("Target Element IDs (comma-separated)", value="E01,E02,E03", key="ka_lab_targets")
+
+            kc4, kc5, kc6, kc7 = st.columns(4)
+            ka_prov = kc4.selectbox("Provider", ["openrouter", "openai"], key="ka_lab_prov")
+            ka_model = kc5.text_input("Model", value="nvidia/nemotron-3.5-super-vl:free", key="ka_lab_model")
+            ka_pver = kc6.text_input("Prompt Version", value="v1", key="ka_lab_pver")
+            ka_policy = kc7.selectbox("Reference Policy", list(REFERENCE_POLICIES), key="ka_lab_policy")
+
+            kc8, kc9 = st.columns(2)
+            ka_in_tok = kc8.number_input("Max Input Tokens", min_value=2000, max_value=200000, value=24000, step=2000, key="ka_lab_in")
+            ka_out_tok = kc9.number_input("Max Output Tokens", min_value=512, max_value=32000, value=4096, step=512, key="ka_lab_out")
+
+        tids = tuple(x.strip() for x in ka_targets_raw.split(",") if x.strip())
+        if tids:
+            try:
+                exp_cfg = KnowledgeAggregationExperimentConfig(
+                    run_name=ka_run_name.strip() or "ka_exp",
+                    case_id=ka_case_id.strip() or "UNKNOWN",
+                    target_element_ids=tids,
+                    provider=ka_prov,
+                    model=ka_model.strip(),
+                    prompt_version=ka_pver.strip() or "v1",
+                    reference_policy=ka_policy,
+                    max_input_tokens=int(ka_in_tok),
+                    max_output_tokens=int(ka_out_tok),
+                )
+                with st.expander("Preview Experiment Manifest (no automatic LLM run)", expanded=False):
+                    st.json(exp_cfg.to_dict(), expanded=True)
+            except ValueError as err:
+                st.warning(str(err))
+
+        ka_runs = discover_ka_experiment_runs()
+        if ka_runs:
+            st.markdown("#### Saved Knowledge Aggregation Experiment Runs")
+            st.dataframe(pd.DataFrame(ka_runs), hide_index=True, width="stretch")
+        else:
+            st.info("No saved Knowledge Aggregation experiment runs yet under `evaluations/knowledge_aggregation/`.")
+
+    with tab_tanim:
+        st.markdown("#### Tanım Generation Experiment Lab (Phase 4.3)")
+        st.caption(
+            "Configure reproducible comparisons across modalities, historical source modes, architecture modes, "
+            "models, and prompts. Engineering metrics ONLY — **NOT** Precision/Recall/F1 or technical accuracy. "
+            "No benchmark executes automatically."
+        )
+        with st.container(border=True):
+            tc1, tc2, tc3 = st.columns(3)
+            tg_run = tc1.text_input("Experiment Run Name", value="tanim_exp_p0485_v1", key="tg_lab_run")
+            tg_case = tc2.text_input("Test Case ID", value="P0485", key="tg_lab_case")
+            tg_targets_raw = tc3.text_input("Target Element IDs (comma-separated)", value="E01,E02,E03", key="tg_lab_targets")
+
+            tc4, tc5, tc6, tc7 = st.columns(4)
+            tg_prov = tc4.selectbox("Provider", ["openrouter", "openai"], key="tg_lab_prov")
+            tg_model = tc5.text_input("Model", value="nvidia/nemotron-3.5-super-vl:free", key="tg_lab_model")
+            tg_modality = tc6.selectbox("Case-Specific Modality", list(CASE_SPECIFIC_MODALITIES), key="tg_lab_mod")
+            tg_hist_mode = tc7.selectbox("Historical Source Mode", list(HISTORICAL_SOURCE_MODES), key="tg_lab_hmode")
+
+            tc8, tc9, tc10, tc11 = st.columns(4)
+            tg_arch = tc8.selectbox("Architecture Mode", list(ARCHITECTURE_MODES), key="tg_lab_arch")
+            tg_hpv = tc9.text_input("Branch A Prompt", value="v1", key="tg_lab_hpv")
+            tg_cpv = tc10.text_input("Branch B Prompt", value="v1", key="tg_lab_cpv")
+            tg_spv = tc11.text_input("Synthesis Prompt", value="v1", key="tg_lab_spv")
+
+        tg_tids = tuple(x.strip() for x in tg_targets_raw.split(",") if x.strip())
+        if tg_tids:
+            try:
+                t_cfg = TanimExperimentConfig(
+                    run_name=tg_run.strip() or "tanim_exp",
+                    case_id=tg_case.strip() or "UNKNOWN",
+                    target_element_ids=tg_tids,
+                    provider=tg_prov,
+                    model=tg_model.strip(),
+                    historical_prompt_version=tg_hpv.strip() or "v1",
+                    case_specific_prompt_version=tg_cpv.strip() or "v1",
+                    synthesis_prompt_version=tg_spv.strip() or "v1",
+                    case_specific_modality=tg_modality,
+                    historical_source_mode=tg_hist_mode,
+                    architecture_mode=tg_arch,
+                )
+                with st.expander("Preview Experiment Manifest (no automatic LLM run)", expanded=False):
+                    st.json(t_cfg.to_dict(), expanded=True)
+            except ValueError as err:
+                st.warning(str(err))
+
+        t_runs = discover_tanim_experiment_runs()
+        if t_runs:
+            st.markdown("#### Saved Tanım Generation Experiment Runs")
+            st.dataframe(pd.DataFrame(t_runs), hide_index=True, width="stretch")
+            if len(t_runs) >= 2:
+                sc1, sc2 = st.columns(2)
+                pa = sc1.selectbox("Run A", [r["path"] for r in t_runs], index=0, key="tg_cmp_a")
+                pb = sc2.selectbox("Run B", [r["path"] for r in t_runs], index=1, key="tg_cmp_b")
+                if st.button("Compare Saved Runs", key="tg_cmp_btn"):
+                    st.json(compare_saved_tanim_runs(pa, pb), expanded=True)
+        else:
+            st.info("No saved Tanım Generation experiment runs yet under `evaluations/tanim_generation/`.")

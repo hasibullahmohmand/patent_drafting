@@ -235,6 +235,12 @@ class _TracingRunnableWrapper:
             if "InventionAnalysis" in self._schema.__name__
             else "suggest_elements"
             if "UnsurExtraction" in self._schema.__name__
+            else "resolve_historical_general_definition"
+            if "HistoricalGeneralDefinition" in self._schema.__name__
+            else "resolve_case_specific_adaptation"
+            if "CaseSpecificAdaptation" in self._schema.__name__
+            else "synthesize_tanim"
+            if "TanimGeneration" in self._schema.__name__
             else stage
         )
 

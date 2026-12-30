@@ -22,7 +22,7 @@ def apply_workbench_theme() -> None:
     st.markdown(
         """
         <style>
-        .block-container { padding-top: 1.2rem; padding-bottom: 2rem; max-width: 100%; }
+        .block-container { padding: 1.2rem 1.5rem 2rem 1.5rem; max-width: 100%; }
         div[data-testid="stSidebar"] { min-width: 255px; max-width: 295px; }
         .aries-banner {
             padding: 0.65rem 1rem;

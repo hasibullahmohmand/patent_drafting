@@ -47,23 +47,32 @@ ARCHITECTURE_LAYERS: tuple[str, ...] = (
 ARCHITECTURE_NODES: tuple[ArchitectureNode, ...] = (
     # Domain schemas
     ArchitectureNode("domain_unsur", "Domain Schemas", "Unsur Domain Models", "packages/domain/unsur.py", "implemented", "Pydantic v2 schemas: SourceDocument, SourceImage, ExtractedElement, UnsurExtractionResult, InventionAnalysisResult, ElementReviewDecision.", ("unsur.py", "domain")),
+    ArchitectureNode("domain_tanim", "Domain Schemas", "Tanım Domain & Validators", "packages/domain/tanim.py", "implemented", "Phase 4.3 two-branch Tanım schemas, reference mapping, deterministic [E02]->[2] renderer, isolation & provenance validators.", ("domain/tanim.py", "tanim.py")),
     # Prompts
     ArchitectureNode("prompt_loader", "Prompt Files", "Prompt Loader", "packages/prompts/unsur_extraction.py", "implemented", "Versioned Turkish prompt loader and multimodal HumanMessage builder.", ("prompts/unsur_extraction.py",)),
     ArchitectureNode("prompt_v1", "Prompt Files", "Extraction Prompt v1 (frozen)", "packages/prompts/unsur_extraction_v1.md", "implemented", "Frozen Phase 2.2/2.3 Turkish Unsur extraction prompt.", ("prompt_v1", "v1")),
     ArchitectureNode("prompt_v2", "Prompt Files", "Extraction Prompt v2 (frozen)", "packages/prompts/unsur_extraction_v2.md", "implemented", "Frozen Phase 2.4/2.5/2.6 refined Turkish Unsur extraction prompt.", ("prompt_v2", "v2")),
+    ArchitectureNode("prompt_ka_v1", "Prompt Files", "Knowledge Aggregation Prompt v1 (frozen)", "packages/prompts/knowledge_aggregation_v1.md", "implemented", "Frozen Phase 4.1 Turkish Knowledge Aggregation prompt separating invention facts from historical patterns.", ("knowledge_aggregation_v1", "knowledge_aggregation")),
+    ArchitectureNode("prompt_hist_gen_v1", "Prompt Files", "Historical General Def Prompt v1 (frozen)", "packages/prompts/historical_general_definition_v1.md", "implemented", "Frozen Phase 4.3 Branch A Turkish prompt (strictly no BBF text/images).", ("historical_general_definition_v1",)),
+    ArchitectureNode("prompt_csa_v1", "Prompt Files", "Case-Specific Adaptation Prompt v1 (frozen)", "packages/prompts/case_specific_adaptation_v1.md", "implemented", "Frozen Phase 4.3 Branch B Turkish multimodal prompt (strictly no historical Tanımlar).", ("case_specific_adaptation_v1",)),
+    ArchitectureNode("prompt_tanim_v1", "Prompt Files", "Tanım Generation Prompt v1 (frozen)", "packages/prompts/tanim_generation_v1.md", "implemented", "Frozen Phase 4.3 Turkish synthesis prompt combining Branch A and Branch B.", ("tanim_generation_v1",)),
     # LLM Providers
     ArchitectureNode("llm_base", "LLM Providers", "LLM Base & Config", "packages/models/llms/base.py", "implemented", "LLMConfig, LLMCallRecord, StructuredChatModel protocol.", ("llms/base.py",)),
     ArchitectureNode("llm_openai", "LLM Providers", "OpenAI GPT-6.1 Terra Adapter", "packages/models/llms/openai_adapter.py", "implemented", "Responses API structured-output adapter with reasoning effort & cost estimation.", ("openai_adapter", "OpenAIStructuredChatModel")),
+    ArchitectureNode("llm_openrouter", "LLM Providers", "OpenRouter Chat Completions Adapter", "packages/models/llms/openrouter_adapter.py", "implemented", "OpenAI-compatible Chat Completions adapter for OpenRouter models (e.g. Nemotron 3.5 Super VL) with reasoning via extra_body.", ("openrouter_adapter", "OpenRouterStructuredChatModel")),
     # Agents (implemented + planned stubs)
     ArchitectureNode("agent_analysis", "Agents", "Invention Analysis Agent", "packages/agents/invention_analysis.py", "implemented", "Structured invention summary, technical problem/solution, BBF headings.", ("invention_analysis",)),
     ArchitectureNode("agent_elements", "Agents", "Unsur Suggestions Agent", "packages/agents/element_suggestions.py", "implemented", "Structured Unsur extraction using Prompt v1/v2.", ("element_suggestions", "run_element_suggestions")),
-    ArchitectureNode("agent_defs", "Agents", "Element Definitions Agent (stub)", "packages/agents/element_definitions.py", "planned", "0-byte planned stub for future Tanım generation phase.", ()),
+    ArchitectureNode("agent_ka", "Agents", "Knowledge Aggregation Agent", "packages/agents/knowledge_aggregation.py", "implemented", "Phase 4.1 mixed-context KA + Phase 4.3 Branch A historical-only General Definition strategy.", ("knowledge_aggregation", "run_knowledge_aggregation", "run_historical_general_definition")),
+    ArchitectureNode("agent_defs", "Agents", "Element Definitions Agent", "packages/agents/element_definitions.py", "implemented", "Phase 4.3 Branch B multimodal Case-Specific Adaptation & Final Two-Branch Tanım Generation Agent.", ("element_definitions", "run_case_specific_adaptation", "run_tanim_generation")),
     ArchitectureNode("agent_claims", "Agents", "Claims Agent (stub)", "packages/agents/claims.py", "planned", "0-byte planned stub for future İstem generation phase.", ()),
     ArchitectureNode("agent_spec", "Agents", "Specification Agent (stub)", "packages/agents/specification.py", "planned", "0-byte planned stub for future Tarifname drafting phase.", ()),
     ArchitectureNode("agent_critic", "Agents", "Critic Agent (stub)", "packages/agents/critic.py", "planned", "0-byte planned stub for future evaluation/critique phase.", ()),
     ArchitectureNode("agent_paraphrase", "Agents", "Paraphrase Agent (stub)", "packages/agents/paraphrase.py", "planned", "0-byte planned stub.", ()),
     # LangGraph
     ArchitectureNode("graph_unsur", "LangGraph Nodes", "Unsur HITL StateGraph", "packages/graphs/unsur_workflow.py", "implemented", "Nodes: document_intake → invention_analysis → suggest_elements → review_elements (interrupt).", ("unsur_workflow", "document_intake", "suggest_elements", "review_elements")),
+    ArchitectureNode("graph_ka", "LangGraph Nodes", "Knowledge Aggregation StateGraph", "packages/graphs/knowledge_aggregation_workflow.py", "implemented", "Nodes: prepare_context → aggregate_knowledge → validate_packet (checkpointable).", ("knowledge_aggregation_workflow", "aggregate_knowledge", "validate_packet")),
+    ArchitectureNode("graph_tanim", "LangGraph Nodes", "Two-Branch Tanım StateGraph", "packages/graphs/tanim_generation_workflow.py", "implemented", "Phase 4.3 two-branch Tanım Generation StateGraph with HITL interrupt/resume.", ("tanim_generation_workflow", "synthesize_tanim", "resolve_unsur_references")),
     # Database
     ArchitectureNode("db_conn", "Database Repositories", "PostgreSQL Connection", "packages/rag/database/connection.py", "implemented", "Environment-driven psycopg connection manager and health check.", ("database/connection.py",)),
     ArchitectureNode("db_repos", "Database Repositories", "pgvector Repositories", "packages/rag/database/repositories.py", "implemented", "Exact KNN SQL queries, coverage counts, stored vector samples.", ("repositories.py",)),
@@ -90,6 +99,7 @@ ARCHITECTURE_NODES: tuple[ArchitectureNode, ...] = (
     ArchitectureNode("eval_p33", "Evaluation Modules", "Phase 3.3 Hybrid Benchmark", "packages/evaluation/hybrid_benchmark.py", "implemented", "S1–S3, L1 BM25, H1–H3 Hybrid RRF offline benchmark runner.", ("hybrid_benchmark.py",)),
     ArchitectureNode("eval_p34", "Evaluation Modules", "Phase 3.4 Reranker Benchmark", "packages/evaluation/reranker_benchmark.py", "implemented", "BGE Top-50/depth-sensitivity benchmark & qrels_v3 expansion.", ("reranker_benchmark.py",)),
     ArchitectureNode("eval_p35", "Evaluation Modules", "Phase 3.5 Contextual Benchmark", "packages/evaluation/contextual_benchmark.py", "implemented", "Staged contextual representation benchmark with checkpoint & resume.", ("contextual_benchmark.py",)),
+    ArchitectureNode("eval_tanim", "Evaluation Modules", "Tanım Generation Lab (Phase 4.3)", "packages/evaluation/tanim_generation_benchmark.py", "implemented", "Minimal Phase 4.3 Experiment Lab runner with engineering metrics & future ablation config.", ("tanim_generation_benchmark.py",)),
 )
 
 ARCHITECTURE_EDGES: tuple[ArchitectureEdge, ...] = (
@@ -103,6 +113,10 @@ ARCHITECTURE_EDGES: tuple[ArchitectureEdge, ...] = (
     ArchitectureEdge("prompt_loader", "prompt_v2"),
     ArchitectureEdge("agent_elements", "llm_openai"),
     ArchitectureEdge("llm_base", "llm_openai"),
+    ArchitectureEdge("llm_base", "llm_openrouter"),
+    ArchitectureEdge("prompt_ka_v1", "agent_ka"),
+    ArchitectureEdge("agent_ka", "llm_base"),
+    ArchitectureEdge("graph_ka", "agent_ka"),
     ArchitectureEdge("agent_elements", "eval_comp"),
     ArchitectureEdge("eval_comp", "eval_sem_rev"),
     ArchitectureEdge("graph_unsur", "rag_retrieval", "HITL approved Unsurlar"),
@@ -125,7 +139,14 @@ ARCHITECTURE_EDGES: tuple[ArchitectureEdge, ...] = (
     ArchitectureEdge("rag_retrieval", "eval_p35"),
     ArchitectureEdge("search_bm25", "eval_p35"),
     ArchitectureEdge("rerank_svc", "eval_p35"),
-    ArchitectureEdge("rerank_svc", "agent_defs", "planned"),
+    ArchitectureEdge("rerank_svc", "agent_defs"),
+    ArchitectureEdge("domain_tanim", "agent_defs"),
+    ArchitectureEdge("prompt_hist_gen_v1", "agent_ka"),
+    ArchitectureEdge("prompt_csa_v1", "agent_defs"),
+    ArchitectureEdge("prompt_tanim_v1", "agent_defs"),
+    ArchitectureEdge("graph_tanim", "agent_ka"),
+    ArchitectureEdge("graph_tanim", "agent_defs"),
+    ArchitectureEdge("agent_defs", "eval_tanim"),
     ArchitectureEdge("agent_defs", "agent_claims", "planned"),
     ArchitectureEdge("agent_claims", "agent_spec", "planned"),
 )

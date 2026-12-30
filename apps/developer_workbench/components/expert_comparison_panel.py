@@ -489,7 +489,11 @@ def render_inline_expert_comparison(
         view_mode = "Side-by-Side (AI vs Expert)"
 
     if view_mode == "Side-by-Side (AI vs Expert)":
-        col_ai, col_exp = st.columns([1.25, 1.0], gap="medium")
+        table_height = min(
+            680,
+            max(380, 36 * (max(len(data["ai_rows"]), len(data["expert_rows"])) + 1) + 12),
+        )
+        col_ai, col_exp = st.columns([1.35, 1.0], gap="small")
         with col_ai:
             st.markdown(f"**AI Extracted Unsurlar ({len(data['ai_rows'])}) — check rows for `Tüm Unsurlar`**")
             ai_df = (
@@ -504,17 +508,31 @@ def render_inline_expert_comparison(
                 num_rows="dynamic",
                 hide_index=True,
                 width="stretch",
+                height=table_height,
                 key=f"{key_prefix}_ai_editor_df",
                 column_config={
-                    "Approve": st.column_config.CheckboxColumn("Approve"),
-                    "Type": st.column_config.SelectboxColumn("Type", options=ELEMENT_TYPE_OPTIONS),
-                    "Status": st.column_config.TextColumn("Status", disabled=True),
-                    "Matched Expert": st.column_config.TextColumn("Matched Expert", disabled=True),
+                    "Approve": st.column_config.CheckboxColumn("Approve", width="small"),
+                    "ID": st.column_config.TextColumn("ID", width="small"),
+                    "AI Extracted Unsur": st.column_config.TextColumn("AI Extracted Unsur", width="medium"),
+                    "Type": st.column_config.SelectboxColumn("Type", options=ELEMENT_TYPE_OPTIONS, width="small"),
+                    "Status": st.column_config.TextColumn("Status", disabled=True, width="small"),
+                    "Matched Expert": st.column_config.TextColumn("Matched Expert", disabled=True, width="medium"),
                 },
             )
         with col_exp:
             st.markdown(f"**Expert Ground Truth ({len(data['expert_rows'])})**")
-            st.dataframe(pd.DataFrame(data["expert_rows"]), hide_index=True, width="stretch")
+            st.dataframe(
+                pd.DataFrame(data["expert_rows"]),
+                hide_index=True,
+                width="stretch",
+                height=table_height,
+                column_config={
+                    "Ref": st.column_config.TextColumn("Ref", width="small"),
+                    "Expert Ground Truth": st.column_config.TextColumn("Expert Ground Truth", width="medium"),
+                    "Status": st.column_config.TextColumn("Status", width="small"),
+                    "Matched AI": st.column_config.TextColumn("Matched AI", width="medium"),
+                },
+            )
 
         return {
             "mode": "side_by_side",
