@@ -2,7 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from packages.agents.element_definitions import build_request, same_root, suggest_definitions
+from packages.agents.element_definitions import add_at_least, build_request, ends_with_name, same_root, suggest_definitions
 from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord
 
@@ -119,3 +119,42 @@ def test_records_are_hidden_if_the_model_keeps_copying():
     assert "P0001-R2" not in model.requests[2][1].content
     assert result.problems == [] and not result.used_records
     assert not any(s.has_corporate_source for s in result.output.suggestions)
+
+
+def test_sentence_is_sent_back_because_a_definition_ends_with_the_name():
+    sentence = DefinitionSuggestions(
+        element_name="kilit pimi",
+        suggestions=[{"text": t} for t in (
+            "kilit pimi kanadı sabitler.", "deliğe giren kilit pimi", "deliğe girerek kanadı sabitleyen kilit pimi.")],
+    )
+    model = FakeModel(sentence, options())
+    result = suggest_definitions(model, ELEMENT, "katlanır kanat", [])
+    feedback = model.requests[1][-1].content
+    assert result.attempts == 2 and result.problems == []
+    assert "1. öneri 'kilit pimi' ile bitmiyor" in feedback and "2. öneri '" not in feedback and "3. öneri '" not in feedback
+
+
+@pytest.mark.parametrize("text, good", [
+    ("kanadı tutan en az bir braket", True), ("kanadı tutan braketler", True), ("Kanadı tutan Braket.", True),
+    ("braket kanadı tutar", False), ("kanadı tutan brakettir", False), ("kanadı tutan anabraket", False),
+])
+def test_ending_of_a_definition(text, good):
+    assert ends_with_name(text, "braket") is good
+
+
+@pytest.mark.parametrize("text, invention, expected", [
+    ("dişliyle dönen braket", "braket", "dişliyle dönen en az bir braket"),
+    ("kanadı tutan bir braket.", "braket", "kanadı tutan en az bir braket"),
+    ("kanadı tutan braket", "iki braket birbirine temas eder", "kanadı tutan en az iki braket"),
+    ("kanadı tutan en az bir braket", "braket", "kanadı tutan en az bir braket"),
+    ("kanadı tutan iki braket", "braket", "kanadı tutan iki braket"),
+    ("kanadı tutan braketler", "braket", "kanadı tutan braketler"),
+    ("braket kanadı tutar", "braket", "braket kanadı tutar"),
+])
+def test_at_least_is_added_right_before_the_name(text, invention, expected):
+    assert add_at_least(text, "braket", invention) == expected
+
+
+def test_only_the_last_option_gets_at_least():
+    result = suggest_definitions(FakeModel(options()), ELEMENT, "katlanır kanat", [])
+    assert ["en az bir kilit pimi" in s.text for s in result.output.suggestions] == [False, False, True]

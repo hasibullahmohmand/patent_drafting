@@ -37,6 +37,6 @@ def get_llm(model: str | None = None, *, confidential: bool = True) -> BaseChatM
         base_url=os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
         api_key=key,
         temperature=0,
-        max_retries=4,  # free models allow only 20 requests per minute
+        max_retries=0,  # hidden retries would use up the free requests of the day
         timeout=120,
     )

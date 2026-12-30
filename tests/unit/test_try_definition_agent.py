@@ -6,7 +6,7 @@ from langchain_core.runnables import RunnableLambda
 from openai import RateLimitError
 
 from packages.domain.schemas import DefinitionSuggestions
-from packages.evaluation.try_definition_agent import EXAMPLES, report, when_free
+from packages.evaluation.try_definition_agent import EXAMPLES, report, when_free, why_refused
 from packages.rag.clean_data import COLUMNS, build
 from packages.rag.corporate_search import CorporateSearch
 
@@ -64,3 +64,26 @@ def test_model_that_stays_busy_stops_with_the_error():
 
     with pytest.raises(RateLimitError):
         when_free(call, waits=(0, 0))
+
+
+def refused(message: str, raw: str | None = None) -> RateLimitError:
+    body = {"message": message, "code": 429, "metadata": {"raw": raw} if raw else {}}
+    response = httpx.Response(429, request=httpx.Request("POST", "https://example.com"))
+    return RateLimitError(f"Error code: 429 - {body}", response=response, body=body)
+
+
+def test_does_not_wait_when_the_daily_limit_is_reached():
+    calls = []
+
+    def call():
+        calls.append(1)
+        raise refused("Rate limit exceeded: free-models-per-day")
+
+    with pytest.raises(RateLimitError):
+        when_free(call, waits=(0, 0))
+    assert len(calls) == 1
+
+
+def test_shows_the_reason_of_the_provider():
+    assert why_refused(refused("Provider returned error", "model is overloaded")) == "model is overloaded"
+    assert why_refused(refused("Provider returned error")) == "Provider returned error"

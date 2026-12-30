@@ -92,6 +92,25 @@ def copied_words(text: str, invention: str, records: list[CorporateRecord]) -> l
     ]
 
 
+def ends_with_name(text: str, name: str) -> bool:
+    """98% of the experts' definitions end with the name of the element (plural is fine)."""
+    return re.search(rf"\b{re.escape(normalize(name))}(ler|lar)?[\s.,;:]*$", normalize(text)) is not None
+
+
+def add_at_least(text: str, name: str, invention: str) -> str:
+    """'... tutan braket' -> '... tutan en az bir braket', or 'en az iki' if the invention has two.
+
+    Experts write this in 44% of first definitions. Code does it because a small model puts
+    the words in the wrong place ("en az bir dişliyle dönen kanatçık") and changes the meaning.
+    """
+    numbers = "iki|üç|dört|beş|altı"
+    stated = re.search(rf"\b({numbers}) (?:adet )?{re.escape(normalize(name))}\b", normalize(invention))
+    ending = re.search(rf"(?:\bbir )?(?P<name>\b{re.escape(name)})[\s.,;:]*$", text, flags=re.IGNORECASE)
+    if not ending or re.search(rf"\b(en az|tek|her|{numbers})( bir)? *$", normalize(text[: ending.start()])):
+        return text  # not a definition, or it already has a number
+    return f"{text[: ending.start()]}en az {stated.group(1) if stated else 'bir'} {ending['name']}"
+
+
 def find_problems(
     output: DefinitionSuggestions, element: TechnicalElement, title: str, records: list[CorporateRecord]
 ) -> list[str]:
@@ -107,6 +126,8 @@ def find_problems(
     for number, suggestion in enumerate(output.suggestions, start=1):
         if normalize(element.name) not in texts[number - 1]:
             problems.append(f"{number}. öneride '{element.name}' adı geçmiyor.")
+        elif not ends_with_name(suggestion.text, element.name):
+            problems.append(f"{number}. öneri '{element.name}' ile bitmiyor. Cümle değil, isim tamlaması yaz.")
         invented = sorted(set(suggestion.source_ids) - known_ids)
         if invented:
             problems.append(f"{number}. öneride olmayan kaynak yazılmış: {', '.join(invented)}.")
@@ -167,4 +188,8 @@ def suggest_definitions(
 
     if best is None:
         raise ValueError(f"The model gave no valid answer in {MAX_ATTEMPTS} attempts.")
-    return DefinitionResult(remove_invented_sources(best, known_ids), records, attempt, problems, used_records)
+    best = remove_invented_sources(best, known_ids)
+    *first, last = best.suggestions  # the last option is the most complete one
+    last = last.model_copy(update={"text": add_at_least(last.text, element.name, describe_invention(element, title))})
+    best = best.model_copy(update={"suggestions": [*first, last]})
+    return DefinitionResult(best, records, attempt, problems, used_records)

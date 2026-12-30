@@ -59,13 +59,29 @@ EXAMPLES = [
 ]
 
 
+def why_refused(error: RateLimitError) -> str:
+    """The reason given by OpenRouter or by the company that runs the model."""
+    body = error.body if isinstance(error.body, dict) else {}
+    details = body.get("metadata") or {}
+    return " ".join(str(details.get("raw") or body.get("message") or error).split())[:300]
+
+
+def daily_limit_reached(error: RateLimitError) -> bool:
+    return "per-day" in str(error)
+
+
 def when_free(call, waits=(20, 40, 60, 120, 180)):
-    """Free models are often busy (error 429): wait and ask again instead of stopping."""
+    """Free models are often busy (error 429): wait and ask again instead of stopping.
+
+    Waiting does not help when the account has used all its free requests of the day.
+    """
     for seconds in waits:
         try:
             return call()
-        except RateLimitError:
-            print(f"  ... the model is busy, trying again in {seconds} s", flush=True)
+        except RateLimitError as error:
+            if daily_limit_reached(error):
+                raise
+            print(f"  ... refused: {why_refused(error)}\n      trying again in {seconds} s", flush=True)
             time.sleep(seconds)
     return call()
 
@@ -115,8 +131,12 @@ def main(clean_table: str, model: str) -> None:
     for item in EXAMPLES:
         try:
             new = report(search, llm, item)
-        except RateLimitError:
-            print(f"The model is still busy. Finished parts are in {output}; try again later.")
+        except RateLimitError as error:
+            if daily_limit_reached(error):
+                print("The free requests of today are used up (the limit is shared by everyone using this key).")
+            print(f"Stopped: {why_refused(error)}")
+            if len(lines) > 2:
+                print(f"Finished parts are in {output}")
             return
         print("\n".join(new), flush=True)
         lines += new
