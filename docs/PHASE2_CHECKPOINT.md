@@ -1,6 +1,6 @@
 # Phase 2 Checkpoint (2026-12-27)
 
-Status snapshot taken when the project was paused. Nothing is committed: all changes are in the working tree of branch `ulku`.
+Status snapshot taken when the project was paused. Phase 2 was committed on branch `ulku` (`6a52164`) after review. Section 3.5 was added on 2026-12-30 with the verified Colab dense-retrieval results; Phase 3 is described in [PHASE3_IMPLEMENTATION.md](PHASE3_IMPLEMENTATION.md).
 Design, commands and limitations are in [PHASE2_EXPERIMENTS.md](PHASE2_EXPERIMENTS.md). This file records only progress.
 All numbers below come from artifacts on disk under `data/` (ignored by Git). Case identifiers are omitted here on purpose.
 
@@ -13,7 +13,7 @@ All numbers below come from artifacts on disk under `data/` (ignored by Git). Ca
 | Retrieval | `packages/rag/retrieval/` (`text.py`, `corpus.py`, `lexical.py`, `dense.py`, `queries.py`, `specificity.py`, `__init__.py`) |
 | Extraction | `packages/agents/element_suggestions.py` (**modified**: was an empty placeholder), `packages/agents/__init__.py`, `packages/models/qwen_vl.py`, `packages/models/__init__.py` |
 | Evaluation | `packages/evaluation/retrieval_metrics.py`, `packages/evaluation/extraction_metrics.py`, `packages/evaluation/benchmarks/` (`weak_retrieval.py`, `pilot_cases.py`), `packages/evaluation/experiments/` (`retrieval_experiment.py`, `retrieval.py`, `extraction_experiment.py`, `extraction.py`) |
-| Colab notebooks | `notebooks/colab/01_dense_retrieval_ablation.ipynb`, `notebooks/colab/02_multimodal_element_extraction.ipynb` (saved without outputs; **not run**) |
+| Colab notebooks | `notebooks/colab/01_dense_retrieval_ablation.ipynb`, `notebooks/colab/02_multimodal_element_extraction.ipynb` (saved without outputs; notebook 01 was run in browser Colab on 2026-12-27, see §3.5; notebook 02 not run) |
 | Tests | `packages/tests/test_documents.py`, `packages/tests/test_retrieval.py`, `packages/tests/test_extraction.py` (synthetic data only) |
 | Packaging | `packages/pyproject.toml` (**modified**: packages `agents*`, `models*`; extras `documents`, `experiments`, `gpu`, `quantization`) |
 | Documentation | `docs/PHASE2_EXPERIMENTS.md`, `docs/PHASE2_CHECKPOINT.md`; `README.md` and `docs/ARCHITECTURE.md` (**modified**: status tables) |
@@ -73,13 +73,30 @@ Fixes made late in the session (already covered by tests):
 
 26 requests were prepared (A 5, B 4, C 10, D 7) and 14 skipped, each with a recorded reason (`no_model_input_document:invention_disclosure_form`, `no_current_invention_images`). Six inputs were truncated at 12,000 characters. **Qwen2.5-VL has not been run**, because there is no suitable GPU locally.
 
+### 3.5 Dense retrieval on Colab T4 (browser Colab, 2026-12-27): `data/experiments/retrieval/colab/bge_m3_t4_seed42_20261227_192438/`
+
+Verified locally on 2026-12-30 from the returned results archive:
+
+- `dense_status: ok`; `BAAI/bge-m3`, CLS pooling, 1,024-dimensional embeddings, 9,034 corpus definitions; Tesla T4, peak GPU memory 2.79 GB; torch 2.14.1+cu130, transformers 5.24.1. Corpus encode 18.16 s in the smoke run (the full run reused its cache); full run wall time 35.8 s.
+- **Fairness:** configuration identical to the lexical baseline (seed 42, k 10, depth 100, BM25 1.2/0.75 with f5 tokens, RRF 60, index `name+definition.v1`); identical weak-label query IDs, variant texts and qrels; identical R1/R2 metrics; `fairness_check.json` true.
+- **Metrics re-computed locally** from the returned runs with `evaluation.retrieval_metrics.evaluate_run`: 0 mismatches across 21 runs.
+- **Weak-label proxy nDCG@10** (300 queries; proxy only, not ground truth):
+
+| Method | A | B | C | D | E |
+| --- | --- | --- | --- | --- | --- |
+| R3 dense (bge-m3) | 0.9038 | 0.7187 | 0.6215 | 0.6068 | 0.4802 |
+| R4 hybrid (BM25 + dense RRF) | 0.8677 | 0.5303 | 0.5817 | 0.5431 | 0.3223 |
+| R5 full fusion (R1 + R2 + R3) | 0.9535 | 0.8617 | 0.8566 | 0.8367 | 0.6820 |
+
+- **Not included:** pilot queries (`pilot_queries=0`), so dense/hybrid candidates are not yet pooled for human annotation. The corpus embedding cache was not brought back.
+
 ## 4. Running or incomplete experiments
 
 | Experiment | State |
 | --- | --- |
 | Dense retrieval, `BAAI/bge-m3`, CPU, `data/experiments/retrieval/bge_m3_cpu_seed42/` | **Incomplete, no dense results.** The CPU run was killed when the session ended, during the corpus encode. `data/embeddings/` is empty. The bge-m3 weights are cached in `data/models/hf_cache/`. The files in this directory are left over from an earlier attempt where the dense model failed to import (`config.json`: `dense_status: skipped`). They hold only lexical results with 89 pilot queries and must not be reported as dense results. |
 | Dense retrieval, `intfloat/multilingual-e5-base` | Not started (optional) |
-| Dense retrieval on Colab T4 (notebook 01 + `retrieval_bundle_v1.zip`) | Bundle and notebook ready, validated locally (lexical stand-in, no GPU): bundle reproduces the lexical baseline exactly; **not run yet** |
+| Dense retrieval on Colab T4 (notebook 01 + `retrieval_bundle_v1.zip`) | **Completed** on 2026-12-27 for the weak-label benchmark (§3.5). Pilot-query dense/hybrid runs still to do (`USE_PILOT_QUERIES`) |
 | Qwen2.5-VL extraction, conditions A–D | Not started; needs a Colab GPU and approval to upload the bundle |
 | Human retrieval evaluation | Waiting for expert grading of `human/retrieval_relevance_annotation.csv` |
 | Verified extraction references | Waiting for expert review of `reference_elements_annotation.csv` |
@@ -144,7 +161,7 @@ Qwen extraction (Colab): if data-sharing approval allows it, copy `data/exports/
 
 ## 7. Remaining tasks for the intermediate research report (priority order)
 
-1. Finish or resume the bge-m3 run (command 1), then compare R3/R4/R5 with the lexical baselines across variants A–E.
+1. ~~Run bge-m3~~ done on Colab (§3.5). Re-run notebook 01 with pilot queries enabled to pool dense/hybrid candidates into the annotation pilot (v1.1). Do not repeat the CPU run.
 2. Get expert review of the pilot reference elements (`reference_elements_annotation.csv`). Without it, extraction metrics stay preliminary.
 3. Get approval to use the sanitized bundle on Colab, then run notebook 02 (smoke test, then all A–D conditions) and record runtimes and parse failures.
 4. Have experts grade a subset of the pooled retrieval candidates (for example 20–30 pilot queries), then compute the human metrics (command 3).
@@ -163,4 +180,4 @@ Qwen extraction (Colab): if data-sharing approval allows it, copy `data/exports/
 - **Truncation:** six model inputs exceed 12,000 characters.
 - **Local constraints:** Windows Application Control blocks scikit-learn, so `sentence-transformers` is unusable; the dense encoder uses plain `transformers` instead. A 2 GB GPU means CPU-only dense retrieval locally and no local Qwen runs.
 - **PyMuPDF is AGPL-3.0;** review this before any distribution.
-- **Not committed.** All Phase 2 work is uncommitted, pending review.
+- **Committed** as `6a52164` after review. The stale CPU directory `bge_m3_cpu_seed42/` still holds lexical-only results and must not be reported as dense results.

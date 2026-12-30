@@ -181,3 +181,22 @@ class ElementExtractor:
             elements=elements,
             runtime={"inference_seconds": round(elapsed, 3), **stats},
         )
+
+
+# ---------------------------------------------------------------------------------------------
+# Prompt variants for prompt-ablation experiments. "element_extraction.v1" above is unchanged; the
+# minimal variant removes the explicit separation rules (prior art, research features, evidence,
+# reference numbers) so their contribution can be measured with everything else held fixed.
+MINIMAL_PROMPT_VERSION = "element_extraction.v1_minimal"
+MINIMAL_SYSTEM_PROMPT = """You are a patent engineer's assistant. Identify the technical elements of the invention described \
+in the Turkish document. Return ONLY valid JSON using exactly this schema:
+{"elements": [{"name": str, "reference": str|null, "type": "physical"|"functional", "evidence": str, "source": "text"|"image"|"both"}],
+ "research_features": [], "excluded_prior_art_elements": []}"""
+
+PROMPT_VARIANTS = {PROMPT_VERSION: SYSTEM_PROMPT, MINIMAL_PROMPT_VERSION: MINIMAL_SYSTEM_PROMPT}
+
+
+def build_messages_for_variant(request: ExtractionRequest, prompt_version: str = PROMPT_VERSION) -> tuple[str, str]:
+    """Same user message as ``build_messages``; only the system prompt varies by version."""
+    _, user = build_messages(request)
+    return PROMPT_VARIANTS[prompt_version], user
