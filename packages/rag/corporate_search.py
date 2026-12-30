@@ -35,6 +35,8 @@ class CorporateRecord:
     same_name: bool
     score: float  # word score (BM25)
     similar_meaning: bool = False  # found by the vector search
+    similarity: float = 0.0  # vector similarity, 1 = same meaning
+    approved_memory: bool = False  # approved in this program, not from the Excel file
 
 
 def remove_reference_numbers(text: str) -> str:
@@ -79,7 +81,7 @@ class CorporateSearch:
         self._embedder = embedder
         if embedder is not None:
             meanings = [f"{row.key}: {row.definition}" for row in table.itertuples()]
-            self._vectors = cached_vectors(embedder, meanings, Path(clean_table).with_suffix(".vectors.npz"))
+            self.vectors = cached_vectors(embedder, meanings, Path(clean_table).with_suffix(".vectors.npz"))
 
     def _build_index(self, documents: list[str]) -> None:
         self._vectorizer = CountVectorizer(analyzer=stems)
@@ -139,5 +141,5 @@ class CorporateSearch:
         if self._embedder is None:
             return []
         query = ": ".join(part for part in (normalize(name), function) if part)
-        similarity = self._vectors @ self._embedder.query(query)
+        similarity = self.vectors @ self._embedder.query(query)
         return [int(i) for i in np.argsort(-similarity, kind="stable") if allowed[i]]

@@ -6,14 +6,17 @@ If the model keeps copying old patents, the last attempt hides the records from 
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
+from packages.agents.invention_analysis import ENDING
 from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord, normalize
 
 MAX_ATTEMPTS = 3
+MIN_SPELLING = 0.85  # flaş/flanş is 0.89, kanal/kanat is 0.80
 COPIED = "başka patentten özellik taşınmış"
 
 # Words that belong to patent style, not to a particular invention.
@@ -21,7 +24,7 @@ STYLE_WORDS = normalize(
     """bir en az iki üç adet ve veya ile için gibi göre olan olarak olacak bulunan yer alan sahip
     üzerinde üzerindeki içerisinde içerisine içinde arasında tarafından vasıtasıyla sayesinde
     sağlayan sağlayacak olanak imkan veren şekilde bu sayede söz konusu birinci ikinci
-    kullanılan edilen eden yapan her birbirine karşılıklı uygun bağlı"""
+    kullanılan edilen eden yapan konulan konulmuş konumlanan konumlandırılan yerleştirilen her birbirine karşılıklı uygun bağlı"""
 ).split()
 
 SYSTEM_PROMPT = """Sen bir patent mühendisine yardım eden bir asistansın.
@@ -37,7 +40,17 @@ Kurallar:
 3. "KURUMSAL KAYITLAR" başka patentlerdendir ve yalnızca cümle kuruluşu için örnektir. Kayıtları kopyalama, oradaki parça, işlev veya özellikleri bu buluşa taşıma.
 4. İfade biçimini örnek aldığın kayıtların kimliğini source_ids alanına yaz. Kayıt kullanmadıysan boş bırak.
 5. Parantez içinde referans numarası yazma.
-6. Her tanım tek bir isim tamlaması olsun ve unsurun adıyla bitsin."""
+6. Her tanım tek bir isim tamlaması olsun ve unsurun adıyla bitsin.
+
+ÖRNEK
+Unsur: toz kapağı
+İşlevi: Tozun girmesini engelliyor.
+Bağlantıları ve metindeki cümleler:
+- Toz kapağı yuvanın üzerine takılıyor ve tozun girmesini engelliyor.
+Doğru cevap:
+1. tozun girmesini engelleyen toz kapağı
+2. yuvanın üzerine takılan toz kapağı
+3. yuvanın üzerine takılan ve tozun girmesini engelleyen toz kapağı"""
 
 
 @dataclass(frozen=True)
@@ -52,7 +65,7 @@ class DefinitionResult:
 def describe_invention(element: TechnicalElement, title: str) -> str:
     """Everything we really know about this element in the new invention."""
     relations = "\n".join(f"- {relation}" for relation in element.relations) or "- belirtilmemiş"
-    return f"Başlık: {title}\nUnsur: {element.name}\nİşlevi: {element.function}\nBağlantıları:\n{relations}"
+    return f"Başlık: {title}\nUnsur: {element.name}\nİşlevi: {element.function}\nBağlantıları ve metindeki cümleler:\n{relations}"
 
 
 def build_request(element: TechnicalElement, title: str, records: list[CorporateRecord]) -> str:
@@ -64,7 +77,7 @@ def build_request(element: TechnicalElement, title: str, records: list[Corporate
 def root(word: str) -> str:
     """Rough word root: undo consonant softening and cut common verb endings."""
     word = word.translate(str.maketrans("ğdbc", "ktpç"))  # deliğe -> delike, kanadı -> kanatı
-    return re.sub(r"(?<=\w{3})(erek|arak|en|an|er|ar|ir|ır|ur|ür)$", "", word)
+    return re.sub(r"(?<=\w{3})([ıiuü]yor|erek|arak|en|an|er|ar|ir|ır|ur|ür)$", "", word)
 
 
 def same_root(first: str, second: str) -> bool:
@@ -77,19 +90,38 @@ def same_root(first: str, second: str) -> bool:
     return len(short) >= 4 or len(long) - len(short) <= 2  # 'pim' and 'pimin', not 'yer' and 'yerleşen'
 
 
+def new_words(text: str, invention: str) -> list[str]:
+    """Words of the text that have no basis in this invention."""
+    known = re.findall(r"\w+", normalize(invention)) + STYLE_WORDS
+    unique = dict.fromkeys(re.findall(r"\w+", normalize(text)))
+    return [word for word in unique if not any(same_root(word, k) for k in known)]
+
+
 def copied_words(text: str, invention: str, records: list[CorporateRecord]) -> list[str]:
     """Words that come from an old patent and have no basis in this invention."""
+    old = set(re.findall(r"\w+", normalize(" ".join(record.definition for record in records))))
+    return [word for word in new_words(text, invention) if any(same_root(word, o) for o in old)]
 
-    def words(value: str) -> list[str]:
-        return list(dict.fromkeys(re.findall(r"\w+", normalize(value))))  # unique, in order
 
-    known = words(invention) + STYLE_WORDS
-    old = words(" ".join(record.definition for record in records))
-    return [
-        word
-        for word in words(text)
-        if not any(same_root(word, k) for k in known) and any(same_root(word, o) for o in old)
-    ]
+def tidy(text: str, names: list[str], invention: str) -> str:
+    """Two mistakes of small models that code can correct without changing the meaning.
+
+    'flaşın üzerindeki' -> 'flanşın üzerindeki' (a part of this invention, misspelled)
+    'kenetlenen en az bir, gövdeye bağlı flanş' -> 'kenetlenen, gövdeye bağlı flanş'
+    """
+    parts = {word for name in names for word in normalize(name).split() if len(word) > 3}
+    for word in dict.fromkeys(re.findall(r"\w+", text)):
+        plain = normalize(word)
+        if len(plain) < 4 or not new_words(plain, f"{invention} {' '.join(names)}"):
+            continue
+        # compare with the beginning of the word, the rest is its ending: flaş|ın
+        close = [(SequenceMatcher(None, part, plain[:n]).ratio(), n, part)
+                 for part in parts for n in range(max(3, len(part) - 1), min(len(plain), len(part) + 1) + 1)
+                 if plain[n - 1] == part[-1] and ENDING.fullmatch(plain[n:])]  # not 'kana|la' for 'kanat'
+        score, length, part = max(close, default=(0, 0, ""))
+        if score >= MIN_SPELLING:
+            text = re.sub(rf"\b{word}\b", part + word[length:], text)
+    return re.sub(r"\s*\ben az bir\s*,", ",", text).lstrip(", ")
 
 
 def ends_with_name(text: str, name: str) -> bool:
@@ -154,8 +186,11 @@ def suggest_definitions(
     element: TechnicalElement,
     title: str,
     records: list[CorporateRecord],
+    other_names: list[str] | None = None,
 ) -> DefinitionResult:
     """Run the agent. Pass an empty `records` list to test the model without RAG."""
+    names = [element.name, *(other_names or [])]
+    invention = describe_invention(element, title)
     records = [record for record in records if record.same_name or record.similar_meaning]
     known_ids = {record.source_id for record in records}
     model = llm.with_structured_output(DefinitionSuggestions, include_raw=True)
@@ -174,6 +209,8 @@ def suggest_definitions(
         if output is None:
             current = ["Cevap istenen biçime uymuyor."]
         else:
+            cleaned = [s.model_copy(update={"text": tidy(s.text, names, invention)}) for s in output.suggestions]
+            output = output.model_copy(update={"suggestions": cleaned})
             if hide_records:  # this answer cannot be based on records it did not see
                 output = remove_invented_sources(output, set())
             current = find_problems(output, element, title, records)

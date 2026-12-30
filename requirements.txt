@@ -1,0 +1,22 @@
+# Python 3.10 or newer: pip install -r requirements.txt
+fastapi
+httpx
+langchain-core
+langchain-ollama
+langchain-openai
+langgraph
+langgraph-checkpoint-postgres
+numpy
+openpyxl
+pandas<3
+psycopg[binary,pool]
+pydantic
+pypdf
+pytest
+python-docx
+python-dotenv
+python-multipart
+scikit-learn
+uvicorn
+pgvector
+pillow

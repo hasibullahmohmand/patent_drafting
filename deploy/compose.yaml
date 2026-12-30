@@ -1,0 +1,24 @@
+# Database for development. It can only be reached from this computer.
+#   docker compose -f deploy/compose.yaml up -d --wait
+name: patent-asistani
+
+services:
+  database:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: patent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-patent}
+      POSTGRES_DB: patent
+    ports:
+      - "127.0.0.1:5433:5432" # 5433, so an existing PostgreSQL on 5432 is not disturbed
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U patent -d patent"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  database:

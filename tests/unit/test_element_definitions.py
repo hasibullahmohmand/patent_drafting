@@ -2,7 +2,7 @@ import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 
-from packages.agents.element_definitions import add_at_least, build_request, ends_with_name, same_root, suggest_definitions
+from packages.agents.element_definitions import add_at_least, build_request, ends_with_name, same_root, suggest_definitions, tidy
 from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord
 
@@ -102,7 +102,7 @@ def test_feature_from_an_old_patent_is_sent_back():
     assert "1. öneriye" in feedback and "kapağı" in feedback and "2. öneriye" not in feedback
 
 
-@pytest.mark.parametrize("first, second", [("giren", "girer"), ("delik", "deliğe"), ("kanat", "kanadı"), ("sabitler", "sabitleyen"), ("pim", "pimin")])
+@pytest.mark.parametrize("first, second", [("giren", "girer"), ("delik", "deliğe"), ("kanat", "kanadı"), ("sabitler", "sabitleyen"), ("pim", "pimin"), ("geçiyor", "geçen")])
 def test_forms_of_the_same_word_match(first, second):
     assert same_root(first, second)
 
@@ -158,3 +158,14 @@ def test_at_least_is_added_right_before_the_name(text, invention, expected):
 def test_only_the_last_option_gets_at_least():
     result = suggest_definitions(FakeModel(options()), ELEMENT, "katlanır kanat", [])
     assert ["en az bir kilit pimi" in s.text for s in result.output.suggestions] == [False, False, True]
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("flaşın öbür tarafındaki uzantı", "flanşın öbür tarafındaki uzantı"),
+    ("üst üste gelerek kenetlenen en az bir, gövdede bulunan flanş", "üst üste gelerek kenetlenen, gövdede bulunan flanş"),
+    ("gövdeye bağlı en az bir flanş", "gövdeye bağlı en az bir flanş"),
+    ("kanalın yanındaki flanş", "kanalın yanındaki flanş"),  # another word, not a misspelled 'kanat'
+    ("kanala bağlı flanş", "kanala bağlı flanş"),
+])
+def test_small_mistakes_are_corrected(text, expected):
+    assert tidy(text, ["flanş", "gövde", "uzantı", "kanat"], "Flanş üst üste gelip kenetleniyor.") == expected

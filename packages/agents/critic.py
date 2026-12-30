@@ -39,10 +39,14 @@ class SupportCheck(Schema):
     unsupported: list[UnsupportedFeature]
 
 
+def softened_forms(base: str) -> list[str]:
+    """The word itself and its form before a vowel: yatak, yatağ."""
+    return [base] + [base[:-1] + letter for letter in SOFTENED.get(base[-1], ())]
+
+
 def is_same_word(base: str, word: str) -> bool:
     """Compare a word with its dictionary form, allowing Turkish suffixes."""
-    forms = [base]
-    forms += [base[:-1] + letter for letter in SOFTENED.get(base[-1], ())]
+    forms = softened_forms(base)
     if len(base) > 3 and base[-1] in "ıiuü":
         forms.append(base[:-1])  # birimi -> birimleri
     if len(base) > 4 and base[-2:] in ("sı", "si", "su", "sü"):
