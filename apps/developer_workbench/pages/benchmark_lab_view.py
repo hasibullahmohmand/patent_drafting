@@ -43,7 +43,7 @@ from packages.rag.search.reranking import CrossEncoderRerankingService
 
 def render_benchmark_lab_page() -> None:
     st.markdown("### ⚗️ Benchmark Lab — Phase 3.5 & Offline Evaluation")
-    tab_batch, tab_interactive, tab_offline, tab_blind, tab_ka, tab_tanim = st.tabs(
+    tab_batch, tab_interactive, tab_offline, tab_blind, tab_ka, tab_tanim, tab_unsur_eval = st.tabs(
         [
             "Phase 3.5 Batch Benchmark",
             "Interactive Single Query",
@@ -51,6 +51,7 @@ def render_benchmark_lab_page() -> None:
             "Blinded Relevance Review (0–3)",
             "Knowledge Aggregation Lab (Phase 4.1)",
             "Tanım Generation Lab (Phase 4.3)",
+            "Unsur Evaluation Lab (Attempt A vs B)",
         ]
     )
 
@@ -377,3 +378,86 @@ def render_benchmark_lab_page() -> None:
                     st.json(compare_saved_tanim_runs(pa, pb), expanded=True)
         else:
             st.info("No saved Tanım Generation experiment runs yet under `evaluations/tanim_generation/`.")
+
+    with tab_unsur_eval:
+        from apps.developer_workbench.services.cache_store import WorkbenchCacheStore
+        from apps.developer_workbench.services.evaluation_store import (
+            DEFAULT_SEMANTIC_EVALS_DIR,
+            compare_extraction_attempts,
+            list_extraction_attempts,
+            load_extraction_attempt,
+            run_and_cache_semantic_evaluation,
+        )
+        from packages.evaluation.semantic_evaluator import (
+            SemanticEvaluationResult,
+            aggregate_semantic_evaluations,
+            load_ground_truth_reference,
+        )
+
+        st.markdown("#### Unsur Evaluation Lab (Attempt A vs B & Multi-Case Summary)")
+        st.caption(
+            "Controlled comparison between immutable extraction attempts using deterministic offline "
+            "or cached semantic evaluations. Keeps Dev vs Held-out and Provisional vs Human-Confirmed strictly separate."
+        )
+        ue_patent = st.text_input("Patent Code", value="P0257", key="ue_lab_patent").strip().upper()
+        ue_gt = st.selectbox("Ground Truth Version", ["GT-B", "GT-A"], index=0, key="ue_lab_gt")
+        attempts = list_extraction_attempts(ue_patent) if ue_patent else []
+        if len(attempts) < 2:
+            st.info(
+                f"Need at least 2 immutable extraction attempts for `{ue_patent or '—'}` "
+                f"(found {len(attempts)}). Run or load attempts in Stage 3 first."
+            )
+        else:
+            att_labels = {
+                f"{a['attempt_id']} · {a.get('model') or '?'} · {a.get('prompt_version') or '?'} · {a.get('ai_count', 0)} elems": a["attempt_id"]
+                for a in attempts
+            }
+            lbls = list(att_labels.keys())
+            uc1, uc2 = st.columns(2)
+            a_lbl = uc1.selectbox("Attempt A", lbls, index=0, key="ue_lab_a")
+            b_lbl = uc2.selectbox("Attempt B", lbls, index=min(1, len(lbls) - 1), key="ue_lab_b")
+            if st.button("Compare Attempt A vs B", type="primary", key="ue_lab_cmp_btn"):
+                try:
+                    att_a = load_extraction_attempt(att_labels[a_lbl], patent_code=ue_patent)
+                    att_b = load_extraction_attempt(att_labels[b_lbl], patent_code=ue_patent)
+                    gt_ref = load_ground_truth_reference(ue_patent, gt_version=ue_gt)
+                    cache = WorkbenchCacheStore()
+                    ev_a = run_and_cache_semantic_evaluation(
+                        attempt_id=att_a.attempt_id,
+                        gt_ref=gt_ref,
+                        raw_extraction=att_a.raw_extraction,
+                        source_documents=[],
+                        evaluation_mode="deterministic_local",
+                        cache=cache,
+                    )
+                    ev_b = run_and_cache_semantic_evaluation(
+                        attempt_id=att_b.attempt_id,
+                        gt_ref=gt_ref,
+                        raw_extraction=att_b.raw_extraction,
+                        source_documents=[],
+                        evaluation_mode="deterministic_local",
+                        cache=cache,
+                    )
+                    cmp_res = compare_extraction_attempts(att_a, ev_a, att_b, ev_b)
+                    for w in cmp_res["comparability_warnings"]:
+                        st.warning(w)
+                    st.dataframe(pd.DataFrame(cmp_res["metric_comparison_rows"]), hide_index=True, width="stretch")
+                    with st.expander("Element-Level Diff (Found Both / Only A / Only B / Missed)", expanded=False):
+                        st.json(cmp_res["element_level_diff"])
+                except Exception as exc:
+                    st.error(f"Comparison failed: {type(exc).__name__}: {exc}")
+
+        st.divider()
+        st.markdown("##### Multi-Case Aggregation Preview (Saved Semantic Evaluations)")
+        eval_files = sorted(Path(DEFAULT_SEMANTIC_EVALS_DIR).rglob("*.json")) if Path(DEFAULT_SEMANTIC_EVALS_DIR).is_dir() else []
+        loaded_evals: list[SemanticEvaluationResult] = []
+        for ef in eval_files:
+            try:
+                loaded_evals.append(SemanticEvaluationResult.model_validate_json(ef.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+        if loaded_evals:
+            agg = aggregate_semantic_evaluations(loaded_evals)
+            st.json(agg, expanded=False)
+        else:
+            st.caption("No saved semantic evaluations found yet under `evaluations/developer_workbench/semantic_evaluations/`.")

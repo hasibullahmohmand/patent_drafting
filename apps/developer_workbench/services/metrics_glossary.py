@@ -260,6 +260,104 @@ METRICS_GLOSSARY: dict[str, MetricExplanation] = {
             "instance changes for safety rather than silently mixing incompatible model instances."
         ),
     ),
+    "exact_precision": MetricExplanation(
+        key="exact_precision",
+        title="Exact Precision",
+        plain_explanation=(
+            "Fraction of AI-extracted elements whose Turkish-normalized canonical name matches "
+            "an expert reference element verbatim (no synonym or morphology substitution)."
+        ),
+        formula="Exact Precision = TP_exact / (TP_exact + FP_exact)",
+        value_range="[0.0, 1.0] (or N/A if 0 AI elements)",
+        direction="Higher is better",
+        denominator="Total AI-extracted elements (TP_exact + FP_exact)",
+        limitations="Severely underestimates real extraction quality whenever Turkish wording, modifiers, or morphology differ.",
+    ),
+    "exact_recall": MetricExplanation(
+        key="exact_recall",
+        title="Exact Recall",
+        plain_explanation=(
+            "Fraction of expert reference elements matched verbatim after deterministic Turkish "
+            "normalization (no synonyms)."
+        ),
+        formula="Exact Recall = TP_exact / (TP_exact + FN_exact)",
+        value_range="[0.0, 1.0] (or N/A if 0 expert elements)",
+        direction="Higher is better",
+        denominator="Total expert reference elements (TP_exact + FN_exact)",
+        limitations="Misses valid paraphrases and abstraction differences; always inspect alongside strict semantic metrics.",
+    ),
+    "exact_f1": MetricExplanation(
+        key="exact_f1",
+        title="Exact F1",
+        plain_explanation="Harmonic mean of Exact Precision and Exact Recall (strictly normalized string matching).",
+        formula="Exact F1 = 2 * P_exact * R_exact / (P_exact + R_exact)",
+        value_range="[0.0, 1.0] (or N/A if denominator is 0)",
+        direction="Higher is better",
+        denominator="P_exact + R_exact",
+        limitations="Not a generic accuracy score and does not account for semantic equivalence or source groundedness.",
+    ),
+    "semantic_precision": MetricExplanation(
+        key="semantic_precision",
+        title="Strict Semantic Precision",
+        plain_explanation=(
+            "Fraction of AI-extracted elements aligned 1-to-1 as strict semantic true positives "
+            "(EXACT_MATCH, SEMANTIC_EQUIVALENT, or IDENTITY_PRESERVING_ABSTRACTION_DIFFERENCE)."
+        ),
+        formula="Semantic Precision = TP_sem / (TP_sem + FP_sem)",
+        value_range="[0.0, 1.0] (or N/A if 0 AI elements)",
+        direction="Higher is better",
+        denominator="Total AI-extracted elements (TP_sem + FP_sem)",
+        limitations="Automated semantic assessments remain provisional until reviewed and approved by a human expert.",
+    ),
+    "semantic_recall": MetricExplanation(
+        key="semantic_recall",
+        title="Strict Semantic Recall",
+        plain_explanation=(
+            "Fraction of expert reference elements matched 1-to-1 by a strict semantic true positive "
+            "using global Hungarian alignment."
+        ),
+        formula="Semantic Recall = TP_sem / (TP_sem + FN_sem)",
+        value_range="[0.0, 1.0] (or N/A if 0 expert elements)",
+        direction="Higher is better",
+        denominator="Total expert reference elements (TP_sem + FN_sem)",
+        limitations="Automated semantic assessments remain provisional until human-confirmed.",
+    ),
+    "semantic_f1": MetricExplanation(
+        key="semantic_f1",
+        title="Strict Semantic F1",
+        plain_explanation="Harmonic mean of Strict Semantic Precision and Strict Semantic Recall.",
+        formula="Semantic F1 = 2 * P_sem * R_sem / (P_sem + R_sem)",
+        value_range="[0.0, 1.0] (or N/A if denominator is 0)",
+        direction="Higher is better",
+        denominator="P_sem + R_sem",
+        limitations="Provisional when computed automatically; never replaces human-confirmed benchmark metrics.",
+    ),
+    "source_available_recall": MetricExplanation(
+        key="source_available_recall",
+        title="Source-Available Recall (Extra)",
+        plain_explanation=(
+            "Additional recall computed strictly over expert elements verifiable inside the "
+            "supplied pre-drafting source documents (excludes final_expert_doc_only)."
+        ),
+        formula="TP_source_available / N_source_available_expert_elements",
+        value_range="[0.0, 1.0] (or N/A if 0 source-available elements)",
+        direction="Informational",
+        denominator="Count of expert elements marked available in pre-drafting sources",
+        limitations="Strictly supplemental — never replaces overall expert-list Recall.",
+    ),
+    "source_groundedness": MetricExplanation(
+        key="source_groundedness",
+        title="Source Groundedness",
+        plain_explanation=(
+            "Count/share of AI-extracted elements backed by verified verbatim quotes or observations "
+            "in the permitted pre-drafting source documents."
+        ),
+        formula="source_supported_ai_elements / ai_count",
+        value_range="[0.0, 1.0] (displayed with explicit counts)",
+        direction="Higher is better",
+        denominator="Total AI-extracted elements",
+        limitations="Text-only verification cannot confirm visual-only elements when images are unavailable to the judge.",
+    ),
 }
 
 

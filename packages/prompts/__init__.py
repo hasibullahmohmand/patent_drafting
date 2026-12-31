@@ -45,6 +45,13 @@ from packages.prompts.unsur_extraction import (
     build_unsur_extraction_messages,
     load_unsur_extraction_prompt,
 )
+from packages.prompts.unsur_semantic_evaluation import (
+    DEFAULT_SEMANTIC_EVAL_PROMPT_VERSION,
+    build_unsur_semantic_evaluation_messages,
+    compute_unsur_semantic_eval_prompt_sha256,
+    list_unsur_semantic_evaluation_prompt_versions,
+    load_unsur_semantic_evaluation_prompt,
+)
 
 
 def list_all_registered_prompts() -> list[dict[str, Any]]:
@@ -68,6 +75,7 @@ def list_all_registered_prompts() -> list[dict[str, Any]]:
         (load_historical_general_definition_prompt, list_historical_general_definition_prompt_versions()),
         (load_case_specific_adaptation_prompt, list_case_specific_adaptation_prompt_versions()),
         (load_tanim_generation_prompt, list_tanim_generation_prompt_versions()),
+        (load_unsur_semantic_evaluation_prompt, list_unsur_semantic_evaluation_prompt_versions()),
     ):
         for meta in meta_list:
             spec = loader(meta["version"])
@@ -90,6 +98,7 @@ __all__ = [
     "DEFAULT_CASE_SPECIFIC_PROMPT_VERSION",
     "DEFAULT_HISTORICAL_GENERAL_DEF_PROMPT_VERSION",
     "DEFAULT_KNOWLEDGE_AGGREGATION_PROMPT_VERSION",
+    "DEFAULT_SEMANTIC_EVAL_PROMPT_VERSION",
     "DEFAULT_TANIM_GENERATION_PROMPT_VERSION",
     "DEFAULT_UNSUR_EXTRACTION_PROMPT_VERSION",
     "PreparedHistoricalGeneralDefContext",
@@ -101,20 +110,24 @@ __all__ = [
     "build_multimodal_human_message",
     "build_tanim_generation_messages",
     "build_unsur_extraction_messages",
+    "build_unsur_semantic_evaluation_messages",
     "compute_case_specific_adaptation_prompt_sha256",
     "compute_historical_general_def_prompt_sha256",
     "compute_knowledge_prompt_sha256",
     "compute_tanim_generation_prompt_sha256",
+    "compute_unsur_semantic_eval_prompt_sha256",
     "list_all_registered_prompts",
     "list_case_specific_adaptation_prompt_versions",
     "list_historical_general_definition_prompt_versions",
     "list_knowledge_aggregation_prompt_versions",
     "list_tanim_generation_prompt_versions",
+    "list_unsur_semantic_evaluation_prompt_versions",
     "load_case_specific_adaptation_prompt",
     "load_historical_general_definition_prompt",
     "load_knowledge_aggregation_prompt",
     "load_tanim_generation_prompt",
     "load_unsur_extraction_prompt",
+    "load_unsur_semantic_evaluation_prompt",
     "prepare_historical_general_definition_context",
     "prepare_knowledge_aggregation_context",
 ]

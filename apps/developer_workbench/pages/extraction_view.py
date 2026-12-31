@@ -13,8 +13,15 @@ from apps.developer_workbench.components.expert_comparison_panel import (
     ELEMENT_TYPE_OPTIONS,
     collect_approved_elements_from_rows,
     render_inline_expert_comparison,
+    render_semantic_evaluation_dashboard,
 )
 from apps.developer_workbench.services.cache_store import WorkbenchCacheStore
+from apps.developer_workbench.services.evaluation_store import (
+    list_extraction_attempts,
+    load_extraction_attempt,
+    save_extraction_attempt,
+    update_attempt_post_hitl,
+)
 from apps.developer_workbench.services.extraction_service import (
     apply_hitl_approval,
     check_extraction_cache,
@@ -67,6 +74,65 @@ def render_extraction_page(session: WorkbenchSession) -> None:
 
     # Offline Phase 2 replay section (for completed cases)
     if session.source_patent_code:
+        saved_attempts = list_extraction_attempts(session.source_patent_code)
+        if saved_attempts:
+            with st.container(border=True):
+                st.markdown("#### 🗂️ Saved Extraction Attempts (Immutable History · Offline)")
+                ac1, ac2 = st.columns([3, 1])
+                att_labels = [
+                    f"{a['attempt_id']} · {a.get('model') or '?'} · {a.get('prompt_version') or '?'} · {a.get('ai_count', 0)} elems · Exact F1={a['exact_f1_gtb']:.3f}"
+                    if a.get("exact_f1_gtb") is not None
+                    else f"{a['attempt_id']} · {a.get('model') or '?'} · {a.get('prompt_version') or '?'} · {a.get('ai_count', 0)} elems"
+                    for a in saved_attempts
+                ]
+                att_idx = ac1.selectbox(
+                    "Select Immutable Extraction Attempt",
+                    range(len(att_labels)),
+                    format_func=lambda i: att_labels[i],
+                    key="ext_saved_att_sel",
+                )
+                if ac2.button("Load Attempt", key="ext_saved_att_load", width="stretch"):
+                    chosen_att = load_extraction_attempt(
+                        saved_attempts[att_idx]["attempt_id"],
+                        patent_code=session.source_patent_code,
+                    )
+                    session.active_extraction_attempt_id = chosen_att.attempt_id
+                    if chosen_att.attempt_id not in session.extraction_attempt_ids:
+                        session.extraction_attempt_ids.append(chosen_att.attempt_id)
+                    session.original_ai_extraction = chosen_att.raw_extraction
+                    session.invention_analysis = chosen_att.invention_analysis or session.invention_analysis
+                    session.extraction_metadata = {
+                        "cache_hit": True,
+                        "loaded_from": f"attempt:{chosen_att.attempt_id}",
+                        "saved_at": chosen_att.created_at,
+                        "requested_model": chosen_att.extraction_model,
+                        "prompt_version": chosen_att.extraction_prompt_version,
+                        "latency_seconds": chosen_att.latency_seconds,
+                        "total_input_tokens": chosen_att.input_tokens,
+                        "total_output_tokens": chosen_att.output_tokens,
+                        "total_estimated_cost_usd": chosen_att.estimated_cost_usd,
+                    }
+                    session.extraction_config = {
+                        "model": chosen_att.extraction_model,
+                        "prompt_version": chosen_att.extraction_prompt_version,
+                        "reasoning_effort": chosen_att.reasoning_effort,
+                        "include_images": chosen_att.include_images,
+                        "include_search_report": chosen_att.include_search_report,
+                        "source": "immutable_attempt",
+                    }
+                    session.active_semantic_evaluation = None
+                    exp_ref = _build_expert_ref(session)
+                    if exp_ref is not None:
+                        docs_obj = [SourceDocument.model_validate(d) for d in all_raw_docs]
+                        session.expert_comparison = compute_expert_comparison(
+                            expert_reference=exp_ref,
+                            extraction=chosen_att.raw_extraction,
+                            documents=docs_obj,
+                            adjudication_overlay=session.semantic_adjudication_overlay,
+                        )
+                    st.success(f"Loaded immutable attempt `{chosen_att.attempt_id}` offline (0 LLM calls).")
+                    st.rerun()
+
         saved_runs = list_saved_phase2_runs(session.source_patent_code)
         if saved_runs:
             with st.container(border=True):
@@ -88,9 +154,24 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                         "model": chosen.get("model") or "saved",
                         "source": "saved_phase2_artifact",
                     }
+                    docs_obj = [SourceDocument.model_validate(d) for d in all_raw_docs]
+                    att_rec = save_extraction_attempt(
+                        raw_extraction=loaded["extraction"],
+                        source_documents=docs_obj,
+                        patent_code=session.source_patent_code,
+                        session_id=session.session_id,
+                        entry_mode=session.entry_mode,
+                        invention_analysis=loaded["invention_analysis"],
+                        extraction_metadata={**dict(loaded["metadata"] or {}), "source_type": "saved_phase2_artifact"},
+                        extraction_config=session.extraction_config,
+                        label=f"Phase2 replay: {chosen['label']}",
+                    )
+                    session.active_extraction_attempt_id = att_rec.attempt_id
+                    if att_rec.attempt_id not in session.extraction_attempt_ids:
+                        session.extraction_attempt_ids.append(att_rec.attempt_id)
+                    session.active_semantic_evaluation = None
                     exp_ref = _build_expert_ref(session)
                     if exp_ref is not None:
-                        docs_obj = [SourceDocument.model_validate(d) for d in all_raw_docs]
                         session.expert_comparison = compute_expert_comparison(
                             expert_reference=exp_ref,
                             extraction=loaded["extraction"],
@@ -98,7 +179,7 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                             adjudication_overlay=session.semantic_adjudication_overlay,
                         )
                     session.sync_recorder(recorder)
-                    st.success(f"Loaded `{chosen['label']}` offline (0 LLM calls).")
+                    st.success(f"Loaded `{chosen['label']}` offline as attempt `{att_rec.attempt_id}` (0 LLM calls).")
                     st.rerun()
 
     st.markdown("#### Extraction Configuration")
@@ -234,6 +315,7 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                     session.original_ai_extraction = out["extraction"]
                     session.extraction_metadata = out["metadata"]
                     session.extraction_config = {
+                        "provider": env_llm.provider or "openai",
                         "model": model_name,
                         "prompt_version": out.get("prompt_version", prompt_ver),
                         "reasoning_effort": reasoning_effort,
@@ -242,6 +324,20 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                     }
                     session.extraction_signature = f"{session.intake_signature}|{hash_signature(session.extraction_config)}"
                     session.langgraph_thread_id = out.get("thread_id")
+                    att_rec = save_extraction_attempt(
+                        raw_extraction=out["extraction"],
+                        source_documents=active_docs,
+                        patent_code=session.source_patent_code,
+                        session_id=session.session_id,
+                        entry_mode=session.entry_mode,
+                        invention_analysis=session.invention_analysis,
+                        extraction_metadata=out["metadata"],
+                        extraction_config=session.extraction_config,
+                    )
+                    session.active_extraction_attempt_id = att_rec.attempt_id
+                    if att_rec.attempt_id not in session.extraction_attempt_ids:
+                        session.extraction_attempt_ids.append(att_rec.attempt_id)
+                    session.active_semantic_evaluation = None
                     exp_ref = _build_expert_ref(session)
                     if exp_ref is not None:
                         session.expert_comparison = compute_expert_comparison(
@@ -252,7 +348,10 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                         )
                     session.sync_recorder(recorder)
                     queue_final_agent_toast(agent_events)
-                    st.success("Unsur Extraction complete." + (" (Served from cache)" if out["metadata"].get("cache_hit") else ""))
+                    st.success(
+                        f"Unsur Extraction complete — saved immutable attempt `{att_rec.attempt_id}`."
+                        + (" (Served from cache)" if out["metadata"].get("cache_hit") else "")
+                    )
                     st.rerun()
                 except Exception as exc:
                     status_box.update(label=f"Unsur Extraction failed: {type(exc).__name__}", state="error", expanded=True)
@@ -288,6 +387,32 @@ def render_extraction_page(session: WorkbenchSession) -> None:
         cost = meta.get("total_estimated_cost_usd")
         mc5.metric("Est. Cost (USD)", f"${cost:.5f}" if cost is not None else "—")
 
+        if session.active_extraction_attempt_id:
+            st.caption(
+                f"**Active Immutable Attempt ID:** `{session.active_extraction_attempt_id}` "
+                "(primary evaluation metrics always measure raw unedited AI output; post-HITL approvals are stored separately)."
+            )
+        else:
+            sc1, sc2 = st.columns([3, 1])
+            sc1.caption("Current extraction output is not yet registered as an immutable attempt record.")
+            if sc2.button("📌 Snapshot as Attempt", key="ext_snapshot_att_btn", width="stretch"):
+                att_rec = save_extraction_attempt(
+                    raw_extraction=session.original_ai_extraction,
+                    source_documents=active_docs,
+                    patent_code=session.source_patent_code,
+                    session_id=session.session_id,
+                    entry_mode=session.entry_mode,
+                    invention_analysis=session.invention_analysis,
+                    extraction_metadata=meta,
+                    extraction_config=session.extraction_config,
+                    label="Manual snapshot from active session",
+                )
+                session.active_extraction_attempt_id = att_rec.attempt_id
+                if att_rec.attempt_id not in session.extraction_attempt_ids:
+                    session.extraction_attempt_ids.append(att_rec.attempt_id)
+                st.success(f"Saved immutable attempt `{att_rec.attempt_id}`.")
+                st.rerun()
+
         exp_ref = _build_expert_ref(session)
         has_expert_ref = exp_ref is not None or session.expert_comparison is not None
         show_compare = bool(st.session_state.get("ext_show_expert_compare", False))
@@ -309,7 +434,26 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                     st.session_state["ext_show_expert_compare"] = not show_compare
                     st.rerun()
 
-        tab_el, tab_ev, tab_excl, tab_json = st.tabs(["Proposed Unsurlar & Hierarchy", "Evidence", "Excluded Concepts", "Structured JSON"])
+        tab_el, tab_sem_eval, tab_ev, tab_excl, tab_json = st.tabs(
+            [
+                "Proposed Unsurlar & Hierarchy",
+                "Semantic Evaluation (GT-A / GT-B)",
+                "Evidence",
+                "Excluded Concepts",
+                "Structured JSON",
+            ]
+        )
+        with tab_sem_eval:
+            ext_cfg = session.extraction_config or {}
+            render_semantic_evaluation_dashboard(
+                session,
+                attempt_id=session.active_extraction_attempt_id,
+                raw_extraction=session.original_ai_extraction,
+                source_documents=active_docs,
+                extraction_model=str(ext_cfg.get("model") or meta.get("requested_model") or "") or None,
+                extraction_prompt_version=str(ext_cfg.get("prompt_version") or meta.get("prompt_version") or "") or None,
+                key_prefix="stage3_sem_eval",
+            )
         with tab_el:
             selected_ids: set[str] | None = None
             approved_by_id: dict[str, dict] = {}
@@ -457,6 +601,16 @@ def render_extraction_page(session: WorkbenchSession) -> None:
                         "ai_approved_hitl" if elems else "manual_user"
                     )
                     session.approved_elements_signature = hash_signature(res["approved_names"])
+                    if session.active_extraction_attempt_id:
+                        try:
+                            update_attempt_post_hitl(
+                                session.active_extraction_attempt_id,
+                                res["approved_elements"],
+                                patent_code=session.source_patent_code,
+                                source_documents=active_docs,
+                            )
+                        except Exception:
+                            pass
                     session.sync_recorder(recorder)
                     st.success(f"Approved {len(res['approved_names'])} Unsurlar into Tüm Unsurlar.")
                     st.rerun()

@@ -599,3 +599,305 @@ def render_inline_expert_comparison(
         "edited_rows": edited_aligned_df.to_dict(orient="records"),
         "status_filter": status_filter,
     }
+
+
+def render_semantic_evaluation_dashboard(
+    session: Any,
+    *,
+    attempt_id: str | None,
+    raw_extraction: Mapping[str, Any],
+    source_documents: Sequence[Any],
+    extraction_model: str | None = None,
+    extraction_prompt_version: str | None = None,
+    key_prefix: str = "sem_eval",
+) -> None:
+    """Render GT-A / GT-B semantic Unsur evaluation, human review & exports."""
+    if getattr(session, "entry_mode", None) == "new_invention" or not getattr(session, "source_patent_code", None):
+        st.info(
+            "Mode A (**New Invention**) has no expert ground-truth reference attached. "
+            "Load a completed test case in Stage 1 to run GT-A / GT-B semantic evaluation."
+        )
+        return
+
+    from apps.developer_workbench.services.cache_store import WorkbenchCacheStore
+    from apps.developer_workbench.services.evaluation_store import (
+        list_evaluations_for_attempt,
+        load_semantic_evaluation,
+        run_and_cache_semantic_evaluation,
+        save_semantic_evaluation,
+    )
+    from packages.evaluation.semantic_evaluator import (
+        SemanticEvaluationResult,
+        apply_human_evaluation_correction,
+        export_semantic_evaluation_csv,
+        export_semantic_evaluation_json,
+        load_ground_truth_reference,
+    )
+    from packages.models.llms.base import load_llm_config
+
+    patent_code = str(session.source_patent_code)
+    env_llm = load_llm_config()
+    cache = WorkbenchCacheStore()
+
+    st.markdown("#### Semantic Unsur Evaluation (GT-A / GT-B · Evaluation-Only)")
+    st.caption(
+        "GT-A (consolidated Excel) and GT-B (prepared Tarifname) are strictly separated and NEVER mixed. "
+        "Automated semantic metrics are always **provisional** until reviewed and approved by a human."
+    )
+
+    with st.container(border=True):
+        c1, c2, c3, c4, c5 = st.columns(5)
+        gt_ver = c1.selectbox("Ground Truth", ["GT-B", "GT-A"], index=0, key=f"{key_prefix}_gt")
+        eval_mode = c2.selectbox(
+            "Evaluation Mode",
+            ["deterministic_local", "llm_assisted"],
+            index=0,
+            key=f"{key_prefix}_mode",
+        )
+        eval_prov = c3.text_input(
+            "Eval Provider",
+            value=env_llm.provider or "openai",
+            disabled=(eval_mode != "llm_assisted"),
+            key=f"{key_prefix}_prov",
+        )
+        eval_model = c4.text_input(
+            "Eval Model",
+            value=env_llm.model or "gpt-6.1-terra",
+            disabled=(eval_mode != "llm_assisted"),
+            key=f"{key_prefix}_model",
+        )
+        eval_pver = c5.text_input(
+            "Eval Prompt Version",
+            value="v1",
+            disabled=(eval_mode != "llm_assisted"),
+            key=f"{key_prefix}_pver",
+        )
+
+        auth_eval = False
+        if eval_mode == "llm_assisted":
+            auth_eval = st.checkbox(
+                "Authorize transmitting evaluation inputs (GT + AI extraction + source excerpts) to the configured LLM API",
+                value=False,
+                key=f"{key_prefix}_auth",
+            )
+        force_eval = st.checkbox("Force Recompute (bypass cache)", value=False, key=f"{key_prefix}_force")
+
+        b1, b2 = st.columns([2, 2])
+        run_btn = b1.button("▶ Evaluate Semantic Matches", type="primary", width="stretch", key=f"{key_prefix}_run_btn")
+        saved_evals = list_evaluations_for_attempt(attempt_id) if attempt_id else []
+        load_pick: str | None = None
+        if saved_evals:
+            eval_labels = {
+                f"{e['eval_run_id']} · {e['gt_version']} · {e['evaluation_mode']} · {e['human_review_status']}": e["eval_run_id"]
+                for e in saved_evals
+            }
+            chosen_lbl = b2.selectbox("Load Saved Evaluation", list(eval_labels.keys()), key=f"{key_prefix}_saved_sel")
+            load_pick = eval_labels[chosen_lbl]
+            load_btn = b2.button("Load Selected Evaluation", width="stretch", key=f"{key_prefix}_load_btn")
+        else:
+            load_btn = False
+
+    if run_btn:
+        if eval_mode == "llm_assisted" and not auth_eval:
+            st.error("Check the authorization box before running `llm_assisted` semantic evaluation.")
+        else:
+            try:
+                gt_ref = load_ground_truth_reference(patent_code, gt_version=gt_ver)
+                recorder = session.get_recorder()
+                ev_res = run_and_cache_semantic_evaluation(
+                    attempt_id=attempt_id,
+                    gt_ref=gt_ref,
+                    raw_extraction=raw_extraction,
+                    source_documents=source_documents,
+                    evaluation_mode=eval_mode,
+                    eval_provider=eval_prov.strip(),
+                    eval_model=eval_model.strip(),
+                    eval_prompt_version=eval_pver.strip() or "v1",
+                    cache=cache,
+                    recorder=recorder,
+                    force_recompute=bool(force_eval),
+                )
+                session.active_semantic_evaluation = ev_res.model_dump()
+                session.sync_recorder(recorder)
+                st.success(
+                    f"Semantic evaluation `{ev_res.eval_run_id}` complete "
+                    f"({'cache HIT' if ev_res.cache_hit else 'computed'})."
+                )
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Semantic evaluation failed: {type(exc).__name__}: {exc}")
+
+    if load_btn and attempt_id and load_pick:
+        loaded = load_semantic_evaluation(attempt_id, load_pick)
+        session.active_semantic_evaluation = loaded.model_dump()
+        st.success(f"Loaded evaluation `{loaded.eval_run_id}` offline (0 LLM calls).")
+        st.rerun()
+
+    raw_active = getattr(session, "active_semantic_evaluation", None)
+    if not raw_active:
+        st.caption("No semantic evaluation loaded yet. Click **▶ Evaluate Semantic Matches** to run offline or with LLM assistance.")
+        return
+
+    try:
+        ev = SemanticEvaluationResult.model_validate(raw_active)
+    except Exception as exc:
+        st.warning(f"Stored semantic evaluation could not be parsed: {exc}")
+        return
+
+    st.divider()
+    st.caption(
+        f"**Attempt:** `{ev.attempt_id or 'detached'}` · **Extraction:** `{extraction_model or '—'}` / `{extraction_prompt_version or '—'}` · "
+        f"**GT:** `{ev.gt_version}` (`{ev.gt_hash[:8]}`) · **Mode:** `{ev.evaluation_mode}` · "
+        f"**Eval Model:** `{ev.evaluation_model or 'deterministic_local'}` · **Eval Prompt:** `{ev.evaluation_prompt_version or '—'}` · "
+        f"**Cache HIT:** `{ev.cache_hit}`"
+    )
+
+    m1, m2, m3 = st.columns(3)
+    with m1.container(border=True):
+        st.markdown("**Exact Deterministic Metrics**")
+        st.caption(f"P: `{ev.exact_metrics.precision_display}` · R: `{ev.exact_metrics.recall_display}` · F1: `{ev.exact_metrics.f1_display}`")
+    with m2.container(border=True):
+        st.markdown("**Provisional Semantic Metrics**")
+        st.caption("Provisional — automated semantic assessment")
+        st.caption(
+            f"P: `{ev.provisional_semantic_metrics.precision_display}` · "
+            f"R: `{ev.provisional_semantic_metrics.recall_display}` · "
+            f"F1: `{ev.provisional_semantic_metrics.f1_display}`"
+        )
+    with m3.container(border=True):
+        st.markdown("**Human-Confirmed Semantic Metrics**")
+        if ev.human_confirmed_semantic_metrics is not None:
+            hm = ev.human_confirmed_semantic_metrics
+            st.caption(f"P: `{hm.precision_display}` · R: `{hm.recall_display}` · F1: `{hm.f1_display}`")
+        else:
+            rp = ev.review_progress
+            st.caption(
+                f"`N/A — pending review` (expert {rp.approved_expert_rows}/{rp.total_expert_rows}, "
+                f"additional {rp.approved_additional_rows}/{rp.total_additional_rows})"
+            )
+
+    sg = ev.source_groundedness_summary or {}
+    st.caption(
+        f"**Source-Available Recall (extra):** `{ev.source_available_recall_display}` · "
+        f"**Source Groundedness:** `{sg.get('source_supported_ai_elements', '—')}/{ev.ai_count}`"
+    )
+
+    exp_table_rows = [
+        {
+            "Ref": r.expert_ref,
+            "Expert Element": r.expert_name,
+            "AI ID": r.effective_ai_element_id() or "—",
+            "AI Name": (r.human_ai_name if r.human_review_status == "corrected" else r.automated_ai_name) or "—",
+            "Auto Category": r.automated_category,
+            "Human Category": r.human_category or "—",
+            "Review": r.human_review_status,
+            "Strict TP": r.effective_strict_tp(),
+            "Evidence": f"{r.evidence_document_id or '—'} ({r.evidence_status or '—'})",
+            "Competing": ", ".join(
+                f"{c.ai_element_id}:{c.ai_name}({c.candidate_score:.2f})" for c in r.competing_candidates[:3]
+            ),
+            "Quote": (r.evidence_quote or "")[:100],
+        }
+        for r in ev.expert_rows
+    ]
+    st.markdown("##### Expert Reference Alignment (Global 1-to-1)")
+    st.dataframe(pd.DataFrame(exp_table_rows), hide_index=True, width="stretch")
+
+    if ev.additional_ai_rows:
+        with st.expander(f"Additional Unmatched AI Elements ({len(ev.additional_ai_rows)})", expanded=False):
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "AI ID": a.ai_element_id,
+                            "AI Name": a.ai_name,
+                            "Auto Category": a.automated_category,
+                            "Human Category": a.human_category or "—",
+                            "Review": a.human_review_status,
+                            "Evidence": f"{a.evidence_document_id or '—'} ({a.evidence_status or '—'})",
+                            "Quote": (a.evidence_quote or "")[:100],
+                        }
+                        for a in ev.additional_ai_rows
+                    ]
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+
+    if ev.many_to_one_groups or ev.one_to_many_groups:
+        with st.expander("Granularity Relationships (Many-to-One / One-to-Many)", expanded=False):
+            st.json({"many_to_one_groups": ev.many_to_one_groups, "one_to_many_groups": ev.one_to_many_groups})
+
+    st.markdown("##### Human Semantic Review & Correction (separate from HITL approval)")
+    with st.container(border=True):
+        h1, h2, h3, h4 = st.columns([1.2, 2.0, 2.0, 2.0])
+        row_kind = h1.selectbox("Row Kind", ["expert", "additional"], key=f"{key_prefix}_hkind")
+        if row_kind == "expert":
+            row_opts = [r.expert_ref for r in ev.expert_rows]
+            cat_opts = [
+                "EXACT_MATCH",
+                "SEMANTIC_EQUIVALENT",
+                "IDENTITY_PRESERVING_ABSTRACTION_DIFFERENCE",
+                "PARTIAL_MATCH",
+                "GRANULARITY_DIFFERENCE",
+                "MISSING",
+                "UNCERTAIN",
+            ]
+        else:
+            row_opts = [a.ai_element_id for a in ev.additional_ai_rows]
+            cat_opts = ["ADDITIONAL_SUPPORTED", "ADDITIONAL_REDUNDANT", "UNSUPPORTED", "UNCERTAIN"]
+        row_key = h2.selectbox("Row Key", row_opts or ["—"], key=f"{key_prefix}_hkey")
+        new_cat = h3.selectbox("New Category", cat_opts, key=f"{key_prefix}_hcat")
+        ai_override = h4.text_input("AI Element ID Override (opt.)", value="", key=f"{key_prefix}_hai")
+        h_notes = st.text_input("Human Review Notes", value="", key=f"{key_prefix}_hnotes")
+
+        hb1, hb2 = st.columns(2)
+        if hb1.button("Apply Correction", key=f"{key_prefix}_happly", disabled=not row_opts, width="stretch"):
+            try:
+                ai_id_clean = ai_override.strip() or None
+                ai_name_clean: str | None = None
+                if ai_id_clean:
+                    for e in (raw_extraction.get("elements") or []):
+                        if str(e.get("element_id") or "") == ai_id_clean:
+                            ai_name_clean = str(e.get("canonical_name") or "")
+                            break
+                updated = apply_human_evaluation_correction(
+                    ev,
+                    row_kind=row_kind,
+                    row_key=row_key,
+                    new_category=new_cat,
+                    new_ai_element_id=ai_id_clean,
+                    new_ai_name=ai_name_clean,
+                    human_notes=h_notes,
+                    approve_row=True,
+                )
+                save_semantic_evaluation(updated)
+                session.active_semantic_evaluation = updated.model_dump()
+                st.success(f"Updated review for `{row_kind}:{row_key}`.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Correction failed: {exc}")
+        if hb2.button("Approve All Rows", key=f"{key_prefix}_happrove_all", width="stretch"):
+            updated = apply_human_evaluation_correction(ev, row_key="", approve_all=True)
+            save_semantic_evaluation(updated)
+            session.active_semantic_evaluation = updated.model_dump()
+            st.success("All semantic evaluation rows approved.")
+            st.rerun()
+
+    dl1, dl2 = st.columns(2)
+    dl1.download_button(
+        "Export CSV",
+        data=export_semantic_evaluation_csv(ev),
+        file_name=f"semantic_eval_{ev.patent_id}_{ev.gt_version}_{ev.eval_run_id}.csv",
+        mime="text/csv",
+        width="stretch",
+        key=f"{key_prefix}_dl_csv",
+    )
+    dl2.download_button(
+        "Export JSON",
+        data=export_semantic_evaluation_json(ev),
+        file_name=f"semantic_eval_{ev.patent_id}_{ev.gt_version}_{ev.eval_run_id}.json",
+        mime="application/json",
+        width="stretch",
+        key=f"{key_prefix}_dl_json",
+    )

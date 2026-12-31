@@ -118,6 +118,12 @@ class WorkbenchSession:
     approved_tanims_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
     approved_tanim_history_by_id: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
+    # Immutable extraction attempts, semantic evaluation & Phase 4.5 automated workflow
+    active_extraction_attempt_id: str | None = None
+    extraction_attempt_ids: list[str] = field(default_factory=list)
+    active_semantic_evaluation: dict[str, Any] | None = None
+    automated_workflow_state: dict[str, Any] | None = None
+
     # Metrics & trace
     available_metrics: dict[str, Any] | None = None
     cache_metadata: dict[str, Any] = field(default_factory=dict)
@@ -383,7 +389,7 @@ class WorkbenchSession:
                 if dep_b.get("invention_analysis_hash") and dep_b["invention_analysis_hash"] != ia_hash:
                     csa_stale_reasons.append("Invention Analysis changed.")
 
-            # Synthesis staleness (depends on effective Branch A/B run IDs)
+            # Synthesis staleness (depends on effective Branch A/B run IDs & branch staleness)
             gen_stale_reasons: list[str] = []
             if gen is not None and gen.get("execution_status") == "completed":
                 dep_s = gen.get("dependency_snapshot") or {}
@@ -391,6 +397,10 @@ class WorkbenchSession:
                     gen_stale_reasons.append("Branch A (General Definition) updated.")
                 if csa is not None and dep_s.get("case_specific_branch_run_id") and dep_s["case_specific_branch_run_id"] != csa.get("branch_run_id"):
                     gen_stale_reasons.append("Branch B (Case-Specific Adaptation) updated.")
+                if gd_stale_reasons:
+                    gen_stale_reasons.append("Branch A (General Definition) is stale.")
+                if csa_stale_reasons:
+                    gen_stale_reasons.append("Branch B (Case-Specific Adaptation) is stale.")
 
             ref_disp = (
                 f"[{rmap['reference_number']}]"
@@ -904,6 +914,10 @@ class WorkbenchSession:
             "tanim_review_decisions_by_id": self.tanim_review_decisions_by_id,
             "approved_tanims_by_id": self.approved_tanims_by_id,
             "approved_tanim_history_by_id": self.approved_tanim_history_by_id,
+            "active_extraction_attempt_id": self.active_extraction_attempt_id,
+            "extraction_attempt_ids": self.extraction_attempt_ids,
+            "active_semantic_evaluation": self.active_semantic_evaluation,
+            "automated_workflow_state": self.automated_workflow_state,
             "available_metrics": self.available_metrics,
             "cache_metadata": self.cache_metadata,
             "trace_events": self.trace_events,
@@ -964,6 +978,10 @@ class WorkbenchSession:
             tanim_review_decisions_by_id=dict(data.get("tanim_review_decisions_by_id") or {}),
             approved_tanims_by_id=dict(data.get("approved_tanims_by_id") or {}),
             approved_tanim_history_by_id=dict(data.get("approved_tanim_history_by_id") or {}),
+            active_extraction_attempt_id=data.get("active_extraction_attempt_id"),
+            extraction_attempt_ids=list(data.get("extraction_attempt_ids") or []),
+            active_semantic_evaluation=data.get("active_semantic_evaluation"),
+            automated_workflow_state=data.get("automated_workflow_state"),
             available_metrics=data.get("available_metrics"),
             cache_metadata=dict(data.get("cache_metadata") or {}),
             trace_events=list(data.get("trace_events") or []),
