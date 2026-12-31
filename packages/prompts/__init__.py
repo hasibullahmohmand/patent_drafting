@@ -12,6 +12,17 @@ from packages.prompts.case_specific_adaptation import (
     list_case_specific_adaptation_prompt_versions,
     load_case_specific_adaptation_prompt,
 )
+from packages.prompts.claim_generation import (
+    DEFAULT_CLAIM_PROMPT_VERSION,
+    build_claim_draft_revision_messages,
+    build_claim_drafting_messages,
+    build_claim_feature_analysis_messages,
+    build_claim_planning_messages,
+    build_claim_semantic_validation_messages,
+    compute_claim_prompt_sha256,
+    list_claim_prompt_versions,
+    load_claim_prompt,
+)
 from packages.prompts.historical_general_definition import (
     DEFAULT_HISTORICAL_GENERAL_DEF_PROMPT_VERSION,
     PreparedHistoricalGeneralDefContext,
@@ -90,12 +101,32 @@ def list_all_registered_prompts() -> list[dict[str, Any]]:
                     "system_prompt": spec.system_prompt,
                 }
             )
+    for stage in (
+        "claim_feature_analysis",
+        "claim_planning",
+        "claim_drafting",
+        "claim_semantic_validation",
+    ):
+        for meta in list_claim_prompt_versions(stage):
+            spec = load_claim_prompt(stage, meta["version"])
+            entries.append(
+                {
+                    "name": spec.name,
+                    "version": spec.version,
+                    "source": meta["source"],
+                    "frozen": meta["frozen"] == "true",
+                    "description": spec.description,
+                    "sha256": hashlib.sha256(spec.system_prompt.encode("utf-8")).hexdigest(),
+                    "system_prompt": spec.system_prompt,
+                }
+            )
     return entries
 
 
 __all__ = [
     "ContextBudgetExceededError",
     "DEFAULT_CASE_SPECIFIC_PROMPT_VERSION",
+    "DEFAULT_CLAIM_PROMPT_VERSION",
     "DEFAULT_HISTORICAL_GENERAL_DEF_PROMPT_VERSION",
     "DEFAULT_KNOWLEDGE_AGGREGATION_PROMPT_VERSION",
     "DEFAULT_SEMANTIC_EVAL_PROMPT_VERSION",
@@ -128,6 +159,14 @@ __all__ = [
     "load_tanim_generation_prompt",
     "load_unsur_extraction_prompt",
     "load_unsur_semantic_evaluation_prompt",
+    "build_claim_draft_revision_messages",
+    "build_claim_drafting_messages",
+    "build_claim_feature_analysis_messages",
+    "build_claim_planning_messages",
+    "build_claim_semantic_validation_messages",
+    "compute_claim_prompt_sha256",
+    "list_claim_prompt_versions",
+    "load_claim_prompt",
     "prepare_historical_general_definition_context",
     "prepare_knowledge_aggregation_context",
 ]

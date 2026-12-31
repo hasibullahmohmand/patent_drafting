@@ -9,6 +9,10 @@ from packages.graphs.automated_tanim_workflow import (
     select_historical_definitions_by_policy,
     select_patent_scope_by_policy,
 )
+from packages.graphs.claim_generation_workflow import (
+    ClaimGenerationWorkflowState,
+    build_claim_generation_graph,
+)
 from packages.graphs.knowledge_aggregation_workflow import (
     KnowledgeAggregationGraphState,
     build_knowledge_aggregation_graph,
@@ -30,10 +34,12 @@ __all__ = [
     "HISTORICAL_SELECTION_POLICY_VERSION",
     "AutomatedTanimOrchestrationState",
     "AutomatedTanimPolicyConfig",
+    "ClaimGenerationWorkflowState",
     "KnowledgeAggregationGraphState",
     "TanimWorkflowState",
     "UnsurWorkflowState",
     "build_automated_tanim_orchestration_graph",
+    "build_claim_generation_graph",
     "build_knowledge_aggregation_graph",
     "build_tanim_generation_graph",
     "build_unsur_workflow",

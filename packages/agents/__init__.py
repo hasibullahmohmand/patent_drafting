@@ -1,5 +1,20 @@
 """Composable agent step functions for ARIES patent drafting workflows."""
 
+from packages.agents.claims import (
+    CLAIM_DRAFTING_AGENT_NAME,
+    CLAIM_FEATURE_ANALYSIS_AGENT_NAME,
+    CLAIM_PLANNING_AGENT_NAME,
+    CLAIM_VALIDATION_AGENT_NAME,
+    ClaimGenerationConfig,
+    apply_claim_review_decision,
+    build_and_validate_claim_dependency_graph,
+    export_final_istemler,
+    run_claim_draft_revision,
+    run_claim_drafting,
+    run_claim_feature_analysis,
+    run_claim_planning,
+    run_claim_validation,
+)
 from packages.agents.element_definitions import (
     CASE_SPECIFIC_ADAPTATION_AGENT_NAME,
     TANIM_GENERATION_AGENT_NAME,
@@ -32,6 +47,11 @@ from packages.agents.knowledge_aggregation import (
 
 __all__ = [
     "CASE_SPECIFIC_ADAPTATION_AGENT_NAME",
+    "CLAIM_DRAFTING_AGENT_NAME",
+    "CLAIM_FEATURE_ANALYSIS_AGENT_NAME",
+    "CLAIM_PLANNING_AGENT_NAME",
+    "CLAIM_VALIDATION_AGENT_NAME",
+    "ClaimGenerationConfig",
     "HISTORICAL_GENERAL_DEF_AGENT_NAME",
     "KNOWLEDGE_AGGREGATION_AGENT_NAME",
     "TANIM_GENERATION_AGENT_NAME",
@@ -41,7 +61,10 @@ __all__ = [
     "MultimodalUnsupportedError",
     "StructuredOutputIncompatibleError",
     "TanimGenerationConfig",
+    "apply_claim_review_decision",
+    "build_and_validate_claim_dependency_graph",
     "build_case_specific_dependency_snapshot",
+    "export_final_istemler",
     "build_historical_general_def_dependency_snapshot",
     "build_invention_analysis_messages",
     "build_tanim_synthesis_dependency_snapshot",
@@ -49,6 +72,11 @@ __all__ = [
     "check_structured_output_compatibility",
     "rerender_tanim_with_updated_references",
     "run_case_specific_adaptation",
+    "run_claim_draft_revision",
+    "run_claim_drafting",
+    "run_claim_feature_analysis",
+    "run_claim_planning",
+    "run_claim_validation",
     "run_element_suggestions",
     "run_historical_general_definition",
     "run_invention_analysis",
