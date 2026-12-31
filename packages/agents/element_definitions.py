@@ -11,7 +11,7 @@ from difflib import SequenceMatcher
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from packages.agents.invention_analysis import ENDING
+from packages.agents.invention_analysis import ENDING, mentions
 from packages.domain.schemas import DefinitionSuggestions, TechnicalElement
 from packages.rag.corporate_search import CorporateRecord, normalize
 
@@ -103,12 +103,37 @@ def copied_words(text: str, invention: str, records: list[CorporateRecord]) -> l
     return [word for word in new_words(text, invention) if any(same_root(word, o) for o in old)]
 
 
+VOWEL_STEMS = ("taşı", "koru", "tanı", "oku", "yürü", "soğu", "kuru", "eri", "ısı", "sürü")
+VOWEL = "[aeıioöuü]"
+
+
+def participle(verb: str) -> str:
+    """'kapatır' -> 'kapatan', 'taşır' -> 'taşıyan', 'bağlar' -> 'bağlayan', 'iter' -> 'iten'."""
+    ending = "an" if re.findall(VOWEL, verb[:-1])[-1] in "aıou" else "en"
+    stem = verb[:-1]
+    if stem.endswith(VOWEL_STEMS) or (stem[-1] in "ae" and len(re.findall(VOWEL, stem)) > 2) or stem.endswith(("la", "le")):
+        return f"{stem}y{ending}"
+    return f"{stem[:-1]}{ending}"
+
+
+def verbs_to_participles(text: str, invention: str) -> str:
+    """'açıklığı kapatır en az bir kapak' -> 'açıklığı kapatan en az bir kapak'.
+
+    A word is a verb only if a sentence of the invention ends with it: 'silindir' is not one.
+    """
+    for word in re.findall(r"\b\w+[aeıiuü]r\b", text)[:5]:
+        if re.search(rf"\b{word}\s*(?:[.!]|$)", invention, flags=re.MULTILINE | re.IGNORECASE):
+            text = re.sub(rf"\b{word}\b", participle(word), text)
+    return text
+
+
 def tidy(text: str, names: list[str], invention: str) -> str:
-    """Two mistakes of small models that code can correct without changing the meaning.
+    """Mistakes of small models that code can correct without changing the meaning.
 
     'flaşın üzerindeki' -> 'flanşın üzerindeki' (a part of this invention, misspelled)
     'kenetlenen en az bir, gövdeye bağlı flanş' -> 'kenetlenen, gövdeye bağlı flanş'
     """
+    text = verbs_to_participles(text, invention)
     parts = {word for name in names for word in normalize(name).split() if len(word) > 3}
     for word in dict.fromkeys(re.findall(r"\w+", text)):
         plain = normalize(word)
@@ -187,11 +212,15 @@ def suggest_definitions(
     title: str,
     records: list[CorporateRecord],
     other_names: list[str] | None = None,
+    old_names: dict[str, str] | None = None,
 ) -> DefinitionResult:
-    """Run the agent. Pass an empty `records` list to test the model without RAG."""
+    """Run the agent. Pass an empty `records` list to test the model without RAG.
+
+    `old_names`: {name in the document: name that the expert chose}; the old ones must not be in a definition.
+    """
     names = [element.name, *(other_names or [])]
     invention = describe_invention(element, title)
-    records = [record for record in records if record.same_name or record.similar_meaning]
+    records = [record for record in records if record.same_name or record.similar_meaning or record.match_kind in ("synonym", "lexical", "hybrid")]
     known_ids = {record.source_id for record in records}
     model = llm.with_structured_output(DefinitionSuggestions, include_raw=True)
     first_messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(build_request(element, title, records))]
@@ -214,6 +243,8 @@ def suggest_definitions(
             if hide_records:  # this answer cannot be based on records it did not see
                 output = remove_invented_sources(output, set())
             current = find_problems(output, element, title, records)
+            current += [f"{number}. öneride '{old}' yazılmış. Onun yerine '{new}' yaz." for number, s in enumerate(output.suggestions, start=1)
+                        for old, new in (old_names or {}).items() if mentions(s.text, old) and not mentions(new, old)]
             if best is None or len(current) <= len(problems):
                 best, problems, used_records = output, current, bool(records) and not hide_records
             if not current:

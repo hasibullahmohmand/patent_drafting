@@ -124,3 +124,42 @@ td.term { min-width: 130px; } td.term > * { display: block; width: fit-content; 
 .figures figure { margin: 0; width: 100%; max-width: 900px; display: grid; gap: 12px; } .figure-head { display: flex; justify-content: space-between; }
 .drawing { position: relative; width: fit-content; max-width: 100%; margin: 0 auto; border: 1px solid var(--line); } .drawing.placing { cursor: crosshair; } .drawing img { display: block; max-width: 100%; max-height: 70vh; }
 .mark { position: absolute; transform: translate(-50%, -50%); min-width: 28px; height: 28px; padding: 0 6px; border: 2px solid #111; border-radius: 99px; background: #fff; font-size: 13.5px; font-weight: 700; line-height: 1; white-space: nowrap; } .mark:hover { border-color: var(--red); color: var(--red); }
+/* Text boxes grow with their text, so nothing is hidden behind a small scroll bar. */
+td textarea, .field textarea { field-sizing: content; min-height: 62px; }
+.problem + .options { margin-top: 12px; } .project-status { line-height: 1.4; }
+
+/* Drawings next to the text, and the questions to the inventor */
+.thumbs { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 6px; } .thumbs li { position: relative; } .thumbs img { display: block; width: 76px; height: 76px; object-fit: contain; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.thumbs button { position: absolute; top: -8px; right: -8px; width: 24px; height: 24px; border: 1px solid #c6cddc; border-radius: 50%; background: #fff; line-height: 1; } .thumbs button:hover { color: var(--red); border-color: var(--red); }
+.wide-thumbs { padding: 0 0 10px; } .wide-thumbs img { width: 88px; height: 62px; } .wide-thumbs a:hover img { border-color: var(--navy); }
+.questions { display: grid; gap: 18px; max-width: 860px; margin-top: 16px; } .questions .warning { margin-top: 5px; }
+select { border: 1px solid #c6cddc; border-radius: 11px; padding: 9px 10px; background: #fff; } tr.changed td { background: #fffaf1; } tr.changed .badge { display: inline-block; margin-top: 6px; }
+.at-least { margin-top: 8px; }
+.report { margin: 0 0 16px; } .report li { padding: 6px 0; } td select + .badge { display: inline-block; margin-top: 6px; }
+.mark.suggested { border-style: dashed; border-color: #b4690e; color: #8a4b12; background: #fff8ec; } .mark.suggested:hover { border-color: var(--green); color: var(--green); }
+
+.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.more { margin-top: 6px; } .more summary { color: var(--muted); font-size: 13px; cursor: pointer; } .more fieldset { border: 0; margin: 6px 0 0; padding: 0; } .more .check { align-items: flex-start; padding: 2px 0; }
+/* a real table: a cell looks like text and becomes a field when it is used */
+.grid th, .grid td { padding: 7px 10px; border: 0 solid var(--line); border-width: 0 1px 1px 0; vertical-align: top; } .grid th:last-child, .grid td:last-child { border-right: 0; } .grid tr:last-child td { border-bottom: 0; }
+.grid td input:not([type]), .grid td textarea, .grid td select { border-color: transparent; border-radius: 7px; padding: 4px 6px; background: transparent; } .grid td textarea { min-height: 0; min-width: 260px; resize: none; }
+.grid td input:not([type]):hover, .grid td textarea:hover, .grid td select:hover { border-color: #c6cddc; } .grid td input:not([type]):focus, .grid td textarea:focus, .grid td select:focus { border-color: var(--navy); background: #fff; }
+.grid tbody tr:hover td { background: #f8f9fc; } .grid td input[type="checkbox"] { margin-top: 8px; } .grid td.number { padding-top: 12px; color: var(--muted); text-align: center; } .grid td.small, .grid td.term { padding-top: 11px; white-space: nowrap; } .grid .more { margin: 0 0 0 7px; } .grid .more .check input { margin-top: 3px; }
+.grid td .badge { margin-left: 6px; } .grid td.term .badge { margin-left: 0; }
+.picture-check { padding: 26px 42px 40px; overflow-y: auto; } .picture-check ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; padding: 0; margin: 18px 0; list-style: none; }
+.picture-check li { padding: 10px; border: 2px solid var(--line); border-radius: 12px; background: #fff; } .picture-check li.on { border-color: var(--navy); } .picture-check li:not(.on) img { opacity: .45; }
+.picture-check label { cursor: pointer; } .picture-check img { display: block; width: 100%; height: 170px; margin-bottom: 8px; object-fit: contain; } .picture-check li p { margin: 5px 0 0; }
+.grid td.text { padding-top: 11px; }
+.scopes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 14px 0 18px; } .scopes label { display: flex; gap: 10px; align-items: flex-start; padding: 13px 15px; border: 2px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; } .scopes label.on { border-color: var(--navy); background: #f7f9fd; } .scopes input { margin-top: 4px; }
+.segments.scope { width: fit-content; margin: 12px 0; }
+.cloud { align-items: flex-start; margin: 10px 4px 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 13.5px; } .cloud.on { border-color: #d9a45b; background: #fff8ec; } .cloud input { margin-top: 3px; }
+/* One part, one line, like a spreadsheet. The full text is in the title and under "Ayrıntı". */
+.sheet { table-layout: auto; font-size: 13px; } .sheet th, .sheet td { padding: 0 8px; height: 29px; vertical-align: middle; white-space: nowrap; } .sheet th { font-size: 12.5px; }
+.sheet td input:not([type]) { width: 100%; min-width: 150px; padding: 2px 4px; font-size: 13px; text-overflow: ellipsis; } .sheet td input[type="checkbox"] { margin: 0; display: block; width: 15px; height: 15px; }
+.sheet .wide { width: 100%; } .sheet .wide input { font-weight: 400; } .sheet td.number { padding: 0 6px; } .sheet td.cut { max-width: 170px; overflow: hidden; text-overflow: ellipsis; } .sheet .link { font-size: 12.5px; }
+.sheet em { font-style: normal; font-size: 12px; } .sheet em.new { color: #17683b; font-weight: 600; }
+.sheet tr.more td { height: auto; padding: 8px 12px 10px 44px; white-space: normal; background: #f8f9fc; } .sheet tr.more p { margin: 4px 0; } .sheet tr.more textarea { width: 100%; font-size: 13px; background: #fff; border-color: var(--line); } .sheet .term > * { margin-right: 10px; }
+.sheet td.wrap { white-space: normal; padding: 5px 8px; line-height: 1.4; } .sheet td.wrap p { margin: 2px 0 0; } .sheet .problem { margin: 0; font-size: 12.5px; } .notes td.cut { max-width: 200px; } .notes td { vertical-align: top; padding-top: 5px; }
+.sheet tr.picked td { background: #eef3fb; } .sheet td.pick { text-align: center; padding: 0; } .sheet td.pick label { display: block; padding: 7px 0; cursor: pointer; } .sheet td.pick.on { background: #dfe5f2; } .sheet tr.picked td.pick.on { background: var(--navy); } .sheet td.pick input { display: block; margin: 0 auto; width: 15px; height: 15px; }
+/* Long texts show two lines; the one that is clicked opens completely. */
+.texts td { vertical-align: top; padding-top: 6px; } .texts td.wide { padding: 2px 4px; } .texts td.wrap { min-width: 150px; font-size: 12px; } .texts td textarea { display: block; width: 100%; field-sizing: content; min-height: 0; max-height: 46px; overflow: hidden; font-size: 13.5px; line-height: 1.45; padding: 3px 6px; } .texts td textarea:focus { max-height: none; } .texts td .warning { margin: 2px 6px 5px; white-space: normal; font-size: 12.5px; }

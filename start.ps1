@@ -17,7 +17,7 @@ Stop-IfFailed "The database did not start. Is Docker Desktop open?"
 
 Write-Host "2/4 Corporate definitions"
 & $python -m patent_api.db.load data/clean_definitions.csv
-Stop-IfFailed "The definitions could not be loaded. Is Ollama open?"
+Stop-IfFailed "The definitions could not be loaded. Is Ollama open? If the model is missing: ollama pull qwen3-embedding:4b"
 
 Write-Host "3/4 Web packages"
 if (-not (Test-Path "apps/web/node_modules")) {

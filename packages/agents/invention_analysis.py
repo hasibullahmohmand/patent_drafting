@@ -138,6 +138,16 @@ def stems(word: str) -> list[str]:
     return [word[:n] for n in range(3, len(word) + 1) if ENDING.fullmatch(word[n:])]
 
 
+def possible_names(sentences: list[str], longest: int = 3) -> list[str]:
+    """Every group of words that could be a name, longest first: 'kilit pimi', 'kilit', 'pimi'."""
+    groups = []
+    for size in range(longest, 0, -1):
+        for sentence in sentences:
+            found = words(sentence)
+            groups += [" ".join(found[i : i + size]) for i in range(len(found) - size + 1)]
+    return [name for name in dict.fromkeys(groups) if not is_not_a_part(name)]
+
+
 def correct_spelling(name: str, sentence: str) -> str | None:
     """The words of the sentence that the model probably meant, without the last suffix."""
     text, wanted = words(sentence), words(name)
@@ -293,13 +303,33 @@ def read_sentences(
     return found, not_in_text
 
 
+WHOLE = ("sistem", "düzenek", "mekanizma", "aparat", "cihaz", "tertibat", "yapı", "yapılanma")
+
+
+def is_the_invention(name: str, title: str) -> bool:
+    """'mekanizma' in 'Kapak kilitleme mekanizması' is the whole invention (1), not a part of it."""
+    last = words(title)[-1:]
+    return name in WHOLE and bool(last) and is_form_of(words(name)[0], last[0])
+
+
+def describe_part(llm: BaseChatModel, name: str, sentences: list[str]) -> TechnicalElement:
+    about = [sentence for sentence in sentences if mentions(sentence, name)][:MAX_ABOUT]
+    item = ask(llm, Description, DESCRIBE_PROMPT, f"PARÇA: {name}\n\nCÜMLELER\n{numbered(about)}")
+    return to_element(name, item, about)
+
+
 def analyze_invention(
-    llm: BaseChatModel, text: str, progress: Callable[[int, int], None] = lambda done, total: None
+    llm: BaseChatModel, text: str, progress: Callable[[int, int], None] = lambda done, total: None, *,
+    every_sentence: bool = True,
 ) -> InventionAnalysis:
-    """Run the agent on the text of one invention."""
+    """Run the agent on the text of one invention.
+
+    A small model forgets parts, so it also reads every sentence alone. A large model does not need that:
+    in the trial it found 68 of 72 parts with one reading, the small one 53 with one and 67 with both.
+    """
     sentences = split_sentences(text)
     first = read_whole_text(llm, text)
-    found, not_in_text = read_sentences(llm, sentences, progress)
+    found, not_in_text = read_sentences(llm, sentences, progress) if every_sentence else ([], [])
 
     names = add_ordinals(merge_names([e.name for e in first.elements] + found), sentences)
     joined = joined_names(names, sentences)
@@ -314,9 +344,7 @@ def analyze_invention(
     for name in names:
         described = next((e for e in first.elements if same_name(name, e.name)), None)
         if described is None:
-            about = [sentence for sentence in sentences if mentions(sentence, name)][:MAX_ABOUT]
-            item = ask(llm, Description, DESCRIBE_PROMPT, f"PARÇA: {name}\n\nCÜMLELER\n{numbered(about)}")
-            described = to_element(name, item, about)
+            described = describe_part(llm, name, sentences)
         elements.append(described.model_copy(update={"name": name}))
     position = {e.name: next(i for i, s in enumerate(sentences) if mentions(s, e.name)) for e in elements}
     elements.sort(key=lambda e: position[e.name])  # in the order of the text

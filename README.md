@@ -17,7 +17,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 ollama pull qwen3.5:4b
-ollama pull embeddinggemma-2:270m-q8_0-text
+ollama pull qwen3-embedding:4b
 python -m packages.rag.clean_data data/tusas.xlsx data/clean_definitions.csv --extra data/epo.xlsx
 powershell -ExecutionPolicy Bypass -File start.ps1
 ```
@@ -76,6 +76,19 @@ python -m pytest -q
 
 ## Not done yet
 
-- Drawings are not read by a model. The expert places the numerals; they always come from the claims.
-- There is no limit yet below which a similar record counts as "no corporate match".
+- A colour picture is turned into a line drawing with edge detection, so no part can be invented. Photographs give untidy lines.
+- Reading drawings is experimental. Code finds and numbers the areas of a drawing and the local 4B model chooses a number for every
+  part. About half of its proposals are wrong (13 right, 10 wrong in four invented drawings), so the expert accepts every place
+  one by one. See `packages/evaluation/try_figure_reader.py`. Numerals always come from the claims.
+- Retrieval uses shared contextual BM25 + dense + RRF ranking in the file and API paths. Exact terms and expert-approved aliases are preferred after a function suitability check. Weak candidates are rejected; the starting thresholds in `RetrievalPolicy` still need calibration on independent expert-labelled queries.
 - There is no login; the program is meant for one computer.
+
+## Corporate selection and research decisions
+
+The API builds the same in-memory exact retrieval index as the file experiments from the stored corpus vectors (no re-encoding). An import increments `corpus_revision`; approved memory and alias changes also refresh the index. `term_aliases` contains only expert-maintained alias/canonical pairs, with approver and date; nearest neighbours are not automatically synonyms. The schema additions are applied on API startup. Existing Excel files are never edited.
+
+Per-definition source titles and co-occurring elements preserve the context of different documents sharing one patent code. Re-run the documented corpus import to populate these fields for an existing database; older rows temporarily fall back to the patent-level context. This change does not rewrite stored project or research-report decisions.
+
+Suitable corporate records are offered directly (up to four distinct candidates); the model generates three alternatives only when no suitable corporate record remains. The expert can edit or explicitly paraphrase a selected definition. Each option shows its sources or its corporate-unsourced status. The selected source IDs survive editing and are stored with the approved definition version. Fewer than three distinct corporate candidates are shown as-is, rather than inventing extra institutional definitions.
+
+Research reports retain novelty, inventive step, original decision wording, combination conditions, conflicting assessments and available supporting document IDs separately. A feature mentioning several parts does not mark every part as new. The expert can link report features to parts explicitly. A negative or unresolved report never triggers a model decision about which part is new; the workflow waits for an expert plan. Departures from the report require a recorded explanation. Older `is_new=false` records are ambiguous and require review rather than being guessed.

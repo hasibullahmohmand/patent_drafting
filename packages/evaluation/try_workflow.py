@@ -43,12 +43,17 @@ def report(graph, table, patent: str) -> list[str]:
 
     stop = waiting_for(graph.invoke({"title": title, "text": TEXTS[patent], "exclude_patents": [patent]}, config))
     kept = [e for e in stop["candidates"] if any(same_name(x, e["name"]) or same_name(e["name"], x) for x in expected)]
-    lap(f"1. parts: {len(stop['elements'])} found, the expert keeps {len(kept)} of {len(expected)}")
+    lap(f"1. parts: {len(stop['candidates'])} found, the expert keeps {len(kept)} of {len(expected)}")
 
     stop = waiting_for(graph.invoke(Command(resume=kept), config))
+    lap(f"   questions: {len(stop['questions'])}")
+    questions = [q["question"] for q in stop["questions"]]
+    stop = waiting_for(graph.invoke(Command(resume=[]), config))  # there is no inventor to ask
+    if stop["step"] == "patents":
+        stop = waiting_for(graph.invoke(Command(resume=[p["code"] for p in stop["patents"][:5]]), config))
     options = [o for s in stop["suggestions"] for o in s["options"]]
     lap(f"2. definitions: {len(options)} options, {sum(bool(o['warnings']) for o in options)} with a warning of the critic")
-    details = []
+    details = ["", "### Questions to the inventor", *(f"- {question}" for question in questions)]
     for s in stop["suggestions"]:
         details += ["", f"### {s['name']}"]
         for o in s["options"]:
@@ -56,7 +61,8 @@ def report(graph, table, patent: str) -> list[str]:
             details += [f"  WARNING: {warning}" for warning in o["warnings"]]
         details += [f"OPEN PROBLEM: {problem}" for problem in s["problems"]]
 
-    chosen = [{"name": s["name"], "text": s["options"][-1]["text"]} for s in stop["suggestions"] if s["options"]]
+    chosen = [{"name": s["name"], "text": s["options"][-1]["text"], "source_ids": s["options"][-1].get("source_ids", [])}
+              for s in stop["suggestions"] if s["options"]]
     stop = waiting_for(graph.invoke(Command(resume=chosen), config))
     _, first_claim = expert_data(table, patent)
     lap("3. claim plan")
@@ -66,10 +72,13 @@ def report(graph, table, patent: str) -> list[str]:
     stop = waiting_for(graph.invoke(Command(resume=stop["plan"]), config))
     lap("4. claims")
     result = graph.invoke(Command(resume=stop["claims"]), config)
-    lap("5. specification")
+    waiting = waiting_for(result)
+    lap("5. source review")
+    if waiting:
+        lines.append(f"EXPERT REVIEW REQUIRED: {waiting['step']}; this simulated run is not an expert-approved draft.")
     lines += [""] + [f"{claim['number']}. {claim['text']}" for claim in result["claims"]]
     lines += [f"PROBLEM: {problem}" for problem in result["problems"]]
-    for section in result["specification"]:
+    for section in result.get("specification", []):
         lines += ["", f"### {section['title']}", *section["paragraphs"]]
         lines += [f"WARNING: {warning}" for warning in section["warnings"]]
     return lines + details + [""]

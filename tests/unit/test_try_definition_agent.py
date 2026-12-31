@@ -30,14 +30,14 @@ class RecordingModel:
 def test_model_never_sees_the_expert_answer(tmp_path):
     rows = [
         ("8", "kanatçık", "uzmanın yazdığı gizli cevap olan kanatçık (8)", "(0, 0)", "sistem", "P0257_a.xlsx", "kanatçık"),
-        ("3", "kanatçık", "havayı yönlendiren kanatçık (3)", "(0, 0)", "sistem", "P0001_b.xlsx", "kanatçık"),
+        ("3", "kanatçık", "yağı uzaklaştıran kanatçık (3)", "(0, 0)", "sistem", "P0001_b.xlsx", "kanatçık"),
     ]
     pd.DataFrame(rows, columns=list(COLUMNS)).to_excel(tmp_path / "raw.xlsx", index=False)
     build(tmp_path / "raw.xlsx").to_csv(tmp_path / "clean.csv", index=False, encoding="utf-8-sig")
 
     model = RecordingModel()
     text = "\n".join(report(CorporateSearch(tmp_path / "clean.csv"), model, EXAMPLES[0]))
-    assert "havayı yönlendiren" in model.seen and "gizli cevap" not in model.seen
+    assert "yağı uzaklaştıran" in model.seen and "gizli cevap" not in model.seen
     assert "gizli cevap" in text.split("What the expert really wrote")[1]
 
 

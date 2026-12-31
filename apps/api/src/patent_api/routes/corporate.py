@@ -7,7 +7,8 @@ router = APIRouter(prefix="/api")
 
 @router.get("/status")
 def status(request: Request) -> dict:
-    return {**request.app.state.search.counts(), "model": request.app.state.model_name}
+    return {**request.app.state.search.counts(), "model": request.app.state.model_name,
+            "cloud_model": request.app.state.cloud_model_name}
 
 
 @router.get("/memory")

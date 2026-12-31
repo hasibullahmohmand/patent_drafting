@@ -57,6 +57,37 @@ function Test-BuildNeeded {
     return $newest.LastWriteTime -gt (Get-Item $build).LastWriteTime
 }
 
+# Services of an earlier start can still be open. If a file changed after they started, they are
+# stopped, otherwise the window would show the old program. Other programs are never touched.
+function Stop-OldServices {
+    $newest = Get-ChildItem "$web\src", "$root\apps\api\src", "$root\packages" -Recurse -File -Include *.py, *.ts, *.tsx, *.css, *.sql |
+        Sort-Object LastWriteTime | Select-Object -Last 1
+    foreach ($service in @{ Port = 8010; Text = "patent_api.main:app" }, @{ Port = 3000; Text = "next start --port 3000 --hostname 127.0.0.1" }) {
+        $owners = Get-NetTCPConnection -LocalPort $service.Port -State Listen -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty OwningProcess -Unique
+        foreach ($id in $owners) {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId = $id"
+            if ("$($process.CommandLine)".Contains($service.Text) -and $process.CreationDate -lt $newest.LastWriteTime) {
+                Write-Host "Closing the old version (port $($service.Port))"
+                taskkill /PID $id /T /F *> $null
+                Start-Sleep -Seconds 2
+            }
+        }
+    }
+}
+
+# Edge can stay in the background after its window is closed, so the window itself is checked.
+function Test-Window {
+    $ids = Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe' OR Name = 'chrome.exe'" |
+        Where-Object { "$($_.CommandLine)".Contains("$data\window") } | Select-Object -ExpandProperty ProcessId
+    foreach ($id in $ids) {
+        $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+        if ($process -and $process.MainWindowHandle -ne 0) { return $true }
+    }
+    return $false
+}
+
+Stop-OldServices
 Write-Host "Patent Asistani is starting. The first start takes a few minutes."
 
 Write-Host "1/5 Docker"
@@ -109,6 +140,14 @@ if (-not $edge) {
     Read-Host "Patent Asistani is open in the browser. Press Enter here to stop it"
 } else {
     Write-Host "Ready. This window closes together with the app." -ForegroundColor Green
-    Start-Process $edge -ArgumentList "--app=$url", "--user-data-dir=`"$data\window`"", "--start-maximized", "--no-first-run" -Wait
+    Start-Process $edge -ArgumentList "--app=$url", "--user-data-dir=`"$data\window`"", "--start-maximized", "--no-first-run"
+    $seen = $false
+    foreach ($second in 1..30) { if (Test-Window) { $seen = $true; break }; Start-Sleep -Seconds 1 }
+    if ($seen) {
+        $closed = 0  # three checks in a row, so a short moment without a window does not stop the app
+        while ($closed -lt 3) { Start-Sleep -Seconds 2; if (Test-Window) { $closed = 0 } else { $closed++ } }
+    } else {
+        Read-Host "Press Enter here to stop Patent Asistani"
+    }
 }
 Stop-Started

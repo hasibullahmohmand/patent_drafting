@@ -1,72 +1,95 @@
 """Search in the corporate definitions and in the approved memory (PostgreSQL + pgvector)."""
 
 from psycopg_pool import ConnectionPool
+import numpy as np
+from threading import RLock
 
 from packages.models.embeddings import Embedder
-from packages.rag.corporate_search import CorporateRecord, normalize, take_turns
-
-COLUMNS = "d.source_id, d.patent, p.title, d.element_name, d.definition"
-FROM = "FROM definitions d JOIN patents p ON p.code = d.patent WHERE d.embedding IS NOT NULL"
-NOT_EXCLUDED = """AND p.leakage_group NOT IN (
-    SELECT leakage_group FROM patents WHERE code = ANY(%(excluded)s))"""
-MEMORY = """
-    SELECT 'HAFIZA-' || a.id AS source_id, 'HAFIZA' AS patent, pr.title, a.element_name, a.text AS definition,
-           1 - (a.embedding <=> %(vector)s) AS similarity
-    FROM approved_definitions a JOIN projects pr ON pr.id = a.project_id
-    WHERE a.is_shared AND a.embedding IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM approved_definitions newer WHERE newer.project_id = a.project_id
-                      AND newer.name_norm = a.name_norm AND newer.version > a.version)
-    ORDER BY a.embedding <=> %(vector)s LIMIT %(limit)s"""
-
+from packages.rag.corporate_search import CorporateRecord, CorporateSearch, RetrievalPolicy, normalize
 
 class DatabaseSearch:
     """Same `search` as packages.rag.corporate_search.CorporateSearch, but in the database."""
 
-    def __init__(self, pool: ConnectionPool, embedder: Embedder):
+    def __init__(self, pool: ConnectionPool, embedder: Embedder, *, policy: RetrievalPolicy | None = None):
         self._pool = pool
         self._embedder = embedder
+        self._policy = policy
+        self._index = None
+        self._signature = None
+        self._lock = RLock()
+
+    def refresh(self) -> None:
+        """Invalidate the corpus after an import; shared memory refreshes automatically."""
+        with self._lock:
+            self._signature = None
+
+    def check_model(self) -> None:
+        """Vectors of two models cannot be compared; without this check the search would silently be wrong."""
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                "SELECT embedding_model, EXISTS (SELECT 1 FROM definitions) AS filled FROM corpus_revision WHERE id = 1").fetchone()
+        if row["filled"] and row["embedding_model"] != self._embedder.name:
+            raise RuntimeError(f"The vectors in the database are not from {self._embedder.name}. Run start.ps1, it loads them again.")
+
+    def _search_index(self):
+        with self._lock, self._pool.connection() as connection:
+            memory = connection.execute(
+                """SELECT 'HAFIZA-' || a.id AS source_id, 'HAFIZA-' || a.project_id AS patent,
+                          p.title, a.element_name AS name, a.text AS definition,
+                          'HAFIZA-' || a.project_id AS "group", '' AS all_elements,
+                          a.embedding, true AS approved_memory
+                   FROM approved_definitions a JOIN projects p ON p.id = a.project_id
+                   WHERE a.is_shared AND a.embedding IS NOT NULL
+                     AND NOT EXISTS (SELECT 1 FROM approved_definitions newer
+                         WHERE newer.project_id = a.project_id AND newer.name_norm = a.name_norm AND newer.version > a.version)
+                   ORDER BY a.id""").fetchall()
+            aliases = connection.execute("SELECT alias, canonical FROM term_aliases ORDER BY alias").fetchall()
+            # Corpus changes invalidate the shared index too, without re-reading every vector per query.
+            version = connection.execute("SELECT version FROM corpus_revision WHERE id = 1").fetchone()["version"]
+            signature = (version, tuple((r["source_id"], r["definition"]) for r in memory),
+                         tuple((r["alias"], r["canonical"]) for r in aliases))
+            if self._index is None or signature != self._signature:
+                rows = connection.execute(
+                    """SELECT d.source_id, d.patent, coalesce(nullif(d.source_title, ''), p.title) AS title,
+                              d.element_name AS name, d.definition, p.leakage_group AS "group",
+                              coalesce(nullif(d.source_elements, ''), p.all_elements) AS all_elements,
+                              d.embedding, false AS approved_memory
+                       FROM definitions d JOIN patents p ON p.code = d.patent
+                       WHERE NOT d.is_uninformative ORDER BY d.source_id""").fetchall()
+                for row in rows:
+                    if row["embedding"] is None:
+                        row["embedding"] = np.zeros(768, dtype=np.float32)
+                self._index = CorporateSearch.from_records(
+                    [*rows, *memory], self._embedder, policy=self._policy,
+                    synonyms={r["alias"]: r["canonical"] for r in aliases})
+                self._signature = signature
+            return self._index
 
     def search(
         self,
         element_name: str,
-        title: str = "",  # used by the word search of the file version
+        title: str = "",
         other_elements: list[str] | None = None,
         exclude_patents: set[str] | None = None,
         limit: int = 5,
         function: str = "",
+        only_patents: set[str] | None = None,
     ) -> list[CorporateRecord]:
-        name = normalize(element_name)
-        values = {
-            "vector": self._embedder.query(": ".join(part for part in (name, function) if part)),
-            "excluded": list(exclude_patents or []),
-            "name": name,
-            "limit": limit,
-        }
-        similarity = f"SELECT {COLUMNS}, 1 - (d.embedding <=> %(vector)s) AS similarity {FROM} {NOT_EXCLUDED}"
-        nearest = "ORDER BY d.embedding <=> %(vector)s, d.source_id LIMIT %(limit)s"
+        return self._search_index().search(element_name, title, other_elements, exclude_patents, limit, function, only_patents)
+
+    def memory_codes(self) -> set[str]:
+        """The approved memory of every project, under the codes that `exclude_patents` understands."""
+        table = self._search_index().table
+        return set(table.loc[table["approved_memory"].astype(bool), "patent"])
+
+    def names_in_use(self, names: list[str], min_patents: int) -> set[str]:
+        """Which of the names are used in at least so many patents?"""
         with self._pool.connection() as connection:
-            meaning = connection.execute(f"{similarity} {nearest}", values).fetchall()
-            meaning += connection.execute(MEMORY, values).fetchall()
-            named = connection.execute(f"{similarity} AND d.name_norm = %(name)s {nearest}", values).fetchall()
-        meaning = sorted(meaning, key=lambda row: -row["similarity"])[:limit]
-        rows = {row["source_id"]: row for row in [*meaning, *named]}
-        by_meaning = [row["source_id"] for row in meaning]
-        chosen = take_turns(by_meaning, [row["source_id"] for row in named])[:limit]
-        return [
-            CorporateRecord(
-                source_id=source,
-                patent=rows[source]["patent"],
-                title=rows[source]["title"],
-                element_name=rows[source]["element_name"],
-                definition=rows[source]["definition"],
-                same_name=normalize(rows[source]["element_name"]) == name,
-                score=0.0,
-                similar_meaning=source in by_meaning,
-                similarity=round(float(rows[source]["similarity"]), 3),
-                approved_memory=rows[source]["patent"] == "HAFIZA",
-            )
-            for source in chosen
-        ]
+            rows = connection.execute(
+                """SELECT name_norm FROM definitions WHERE name_norm = ANY(%s)
+                   GROUP BY name_norm HAVING count(DISTINCT patent) >= %s""", ([normalize(n) for n in names], min_patents)).fetchall()
+        used = {row["name_norm"] for row in rows}
+        return {name for name in names if normalize(name) in used}
 
     def term_status(self, name: str, function: str = "") -> dict:
         """In how many patents the name is used, and more common names with a similar meaning."""
@@ -113,3 +136,22 @@ class DatabaseSearch:
                     connection.execute(
                         "UPDATE approved_definitions SET is_shared = true, embedding = %s WHERE id = %s", (vector, row["id"]))
         return len(rows)
+
+
+class WithoutMemory:
+    """The public Excel records only.
+
+    Approved definitions of other projects can be confidential, so a project with a cloud model never sees them.
+    """
+
+    def __init__(self, search: DatabaseSearch):
+        self._search = search
+
+    def search(self, element_name: str, title: str = "", other_elements: list[str] | None = None,
+               exclude_patents: set[str] | None = None, limit: int = 5, function: str = "",
+               only_patents: set[str] | None = None) -> list[CorporateRecord]:
+        excluded = {*(exclude_patents or ()), *self._search.memory_codes()}
+        return self._search.search(element_name, title, other_elements, excluded, limit, function, only_patents)
+
+    def names_in_use(self, names: list[str], min_patents: int) -> set[str]:
+        return self._search.names_in_use(names, min_patents)

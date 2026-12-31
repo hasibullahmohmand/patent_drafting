@@ -2,9 +2,13 @@ import type { ProjectSummary, SystemStatus } from "@/lib/types";
 
 const STEP_NAMES: Record<string, string> = {
   parts: "Unsurlar onay bekliyor",
+  questions: "Ek sorular cevap bekliyor",
+  revision: "Düzeltmeler onay bekliyor",
+  patents: "Benzer patentler onay bekliyor",
   definitions: "Tanımlar onay bekliyor",
   plan: "İstem planı onay bekliyor",
   claims: "İstemler onay bekliyor",
+  specification: "Tarifname onay bekliyor",
 };
 
 function describe(project: ProjectSummary): { text: string; tone: string } {
@@ -51,7 +55,7 @@ export function Sidebar({ projects, status, active, onOpen, onMemory, onMetrics 
         <span className="small muted">Kurumsal unsur–tanım tablosu</span>
         <strong>{status ? `${status.definitions.toLocaleString("tr-TR")} kayıt` : "…"}</strong>
         <span className="small muted">+ {status?.memory ?? 0} onaylı hafıza kaydı</span>
-        <span className="small local">Bu bilgisayarda çalışır · {status?.model ?? ""}</span>
+        <span className="small local">Bu bilgisayarda · {status?.model ?? ""}</span>
       </button>
     </nav>
   );

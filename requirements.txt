@@ -17,6 +17,8 @@ python-docx
 python-dotenv
 python-multipart
 scikit-learn
+scipy
 uvicorn
 pgvector
 pillow
+rapidocr-onnxruntime

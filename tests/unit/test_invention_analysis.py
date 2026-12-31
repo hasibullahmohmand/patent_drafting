@@ -171,3 +171,12 @@ def test_long_text_is_read_in_pieces():
 def test_cut_compound_is_a_piece_but_a_real_part_is_not():
     assert pieces(["hattı", "iletim hattı"], ["İletim hattı uzundur.", "Yastık hattı çizmez."]) == ["hattı"]
     assert pieces(["kapı", "ön kapı"], ["Ön kapı açılır.", "Kapıya kilit takılır."]) == []
+
+
+def test_the_invention_itself_is_not_a_part():
+    from packages.agents.invention_analysis import is_the_invention
+
+    assert is_the_invention("mekanizma", "Kapak kilitleme mekanizması") and is_the_invention("sistem", "Akışkan tahliye sistemi")
+    assert not is_the_invention("kanat", "Katlanır Kanat")
+    assert not is_the_invention("kapak", "Kapak kilitleme mekanizması")
+    assert not is_the_invention("hareket mekanizması", "Kapak kilitleme mekanizması")

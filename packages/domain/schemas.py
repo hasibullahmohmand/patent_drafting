@@ -1,6 +1,7 @@
 """Fixed output formats shared by every agent (structured output)."""
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,6 +19,11 @@ class TechnicalElement(Schema):
     function: str = Field(description="What the element does in this invention")
     relations: list[str] = Field(default_factory=list, description="How it connects to other elements")
     evidence: str = Field(min_length=1, description="Sentence from the report that supports this")
+    role: Literal["", "known", "new", "dependent"] = Field(
+        default="", description="Decision of the expert: known, defended in claim 1, or alternative in a dependent claim"
+    )
+    report_numbers: list[int] = Field(default_factory=list, description="Research features explicitly linked by the expert")
+    text_name: str = Field(default="", description="Name in the document, if the patent uses another one")
 
 
 class ElementList(Schema):

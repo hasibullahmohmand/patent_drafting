@@ -9,6 +9,7 @@ Usage (from the repository root):
     python -m packages.evaluation.try_invention_analysis data/clean_definitions.csv qwen3.5:4b
 
 The result is also saved, one file per model: data/analysis_trial_<model>.md
+With --whole only the first reading is tried: one request per invention instead of about 25.
 """
 
 import re
@@ -105,12 +106,13 @@ def summary(label: str, analysis: InventionAnalysis, expected: list[str], second
     ]
 
 
-def report(llm, table, patent: str) -> list[str]:
+def report(llm, table, patent: str, only_whole: bool = False) -> list[str]:
     title = table[table["patent"] == patent]["title"].iloc[0]
     expected = expected_elements(table, patent)
     lines = [f"## {patent}, {title}", ""]
     analysis = None
-    for label, method in (("WHOLE TEXT AT ONCE", read_whole_text), ("BOTH READINGS", analyze_invention)):
+    methods = [("WHOLE TEXT AT ONCE", read_whole_text), ("BOTH READINGS", analyze_invention)]
+    for label, method in methods[:1] if only_whole else methods:
         start = time.time()
         try:
             analysis = method(llm, TEXTS[patent])
@@ -118,7 +120,7 @@ def report(llm, table, patent: str) -> list[str]:
             lines.append(f"{label}: FAILED: {error}")
             continue
         lines += summary(label, analysis, expected, time.time() - start)
-    lines += ["", "### Details (both readings)"]
+    lines += ["", "### Details"]
     for element in analysis.elements if analysis else []:
         lines += [f"- {element.name}: {element.function}",
                   f"  relations: {'; '.join(element.relations) or '-'}",
@@ -126,13 +128,13 @@ def report(llm, table, patent: str) -> list[str]:
     return lines + [""]
 
 
-def main(clean_table: str, model: str) -> None:
+def main(clean_table: str, model: str, only_whole: bool = False) -> None:
     table = read_clean(clean_table)
     llm = get_llm(model, confidential=False)  # public Excel content only, see the note above
-    output = Path(clean_table).with_name(f"analysis_trial_{re.sub(r'[^A-Za-z0-9.]+', '-', model)}.md")
+    output = Path(clean_table).with_name(f"analysis_trial_{re.sub(r'[^A-Za-z0-9.]+', '-', model)}{'_whole' if only_whole else ''}.md")
     lines = [f"# Invention analysis trial with {model}", ""]
     for patent in TEXTS:
-        new = report(llm, table, patent)
+        new = report(llm, table, patent, only_whole)
         print("\n".join(new), flush=True)
         lines += new
         output.write_text("\n".join(lines), encoding="utf-8")
@@ -140,6 +142,7 @@ def main(clean_table: str, model: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    given = [a for a in sys.argv[1:] if a != "--whole"]
+    if len(given) != 2:
         sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main(*given, only_whole="--whole" in sys.argv)

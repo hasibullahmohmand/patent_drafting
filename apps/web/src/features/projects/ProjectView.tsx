@@ -5,26 +5,38 @@ import { DraftPanel } from "@/components/DraftPanel";
 import { ClaimsStep } from "@/features/claims/ClaimsStep";
 import { DefinitionsStep } from "@/features/claims/DefinitionsStep";
 import { FinishedStep } from "@/features/claims/FinishedStep";
+import { SpecificationStep } from "@/features/claims/SpecificationStep";
 import { PlanStep } from "@/features/claims/PlanStep";
+import { figureVersion } from "@/lib/figures";
 import { FiguresView } from "@/features/projects/FiguresView";
 import { PartsStep } from "@/features/projects/PartsStep";
+import { PatentsStep } from "@/features/projects/PatentsStep";
+import { QuestionsStep } from "@/features/projects/QuestionsStep";
 import { api, message, type Answer } from "@/lib/api";
 import type { Project, Step } from "@/lib/types";
 
 const STEPS: { key: Step | "done"; label: string }[] = [
   { key: "parts", label: "Unsurlar" },
+  { key: "questions", label: "Ek sorular" },
+  { key: "revision", label: "Düzeltme" },
+  { key: "patents", label: "Benzer patentler" },
   { key: "definitions", label: "Tanımlar" },
   { key: "plan", label: "İstem planı" },
   { key: "claims", label: "İstemler" },
-  { key: "done", label: "Tarifname" },
+  { key: "specification", label: "Tarifname" },
+  { key: "done", label: "Tamamlandı" },
 ];
 
 const WORKING: Record<string, string> = {
   "": "Metin okunuyor, unsurlar aranıyor",
-  parts: "Her unsur için kurumsal kayıtlar aranıyor ve tanımlar yazılıyor",
+  parts: "Eksik bilgiler aranıyor, buluşçuya sorulacak sorular yazılıyor",
+  questions: "Cevaplar işleniyor, benzer patentler aranıyor",
+  revision: "Benzer patentler aranıyor",
+  patents: "Her unsur için kurumsal kayıtlar aranıyor ve tanımlar hazırlanıyor",
   definitions: "İstem planı hazırlanıyor",
   plan: "İstemler kuruluyor",
-  claims: "Tarifname taslağı yazılıyor",
+  claims: "İstemler denetleniyor ve uygun bulunursa tarifname yazılıyor",
+  specification: "Tarifname ve istem uyumu denetleniyor",
 };
 
 interface Props {
@@ -91,7 +103,7 @@ export function ProjectView({ id, onChange, onDeleted }: Props) {
   const position = STEPS.findIndex((item) => item.key === step);
   const percent = progress.total ? Math.round((100 * (progress.done ?? 0)) / progress.total) : undefined;
   // After going back, the old claims no longer belong to the draft (they stay under "Sürümler").
-  const draft = position < 3 ? { ...state, claims: undefined, problems: undefined, specification: undefined }
+  const draft = position < STEPS.findIndex((item) => item.key === "claims") ? { ...state, claims: undefined, problems: undefined, specification: undefined }
     : step === "claims" ? { ...state, specification: undefined } : state;
   const formKey = `${step}-${project.updated_at}`; // a new form for every new question
 
@@ -101,10 +113,10 @@ export function ProjectView({ id, onChange, onDeleted }: Props) {
         <header className="project-header">
           <div>
             <h1>{project.title}</h1>
-            <p className="small muted">{project.documents.length ? project.documents.join(" · ") : "Metin elle girildi"}</p>
+            <p className="small muted">{project.documents.length ? project.documents.join(" · ") : "Metin elle girildi"}{project.uses_cloud && <> <span className="badge warn">Bulut modeli kullanılıyor</span></>}</p>
           </div>
           <div className="header-actions">
-            {state.elements && (
+            {(state.elements || project.figures.length > 0) && (
               <button type="button" className="secondary" aria-pressed={showFigures} onClick={() => setShowFigures(!showFigures)}>
                 {showFigures ? "← Adımlara dön" : `Çizimler (${project.figures.length})`}
               </button>
@@ -112,17 +124,19 @@ export function ProjectView({ id, onChange, onDeleted }: Props) {
             <button type="button" className="link danger" disabled={running} onClick={() => void remove()}>Projeyi sil</button>
           </div>
         </header>
-        {showFigures && <FiguresView id={id} figures={project.figures} state={state} onChange={(figures) => { setProject({ ...project, figures }); void load(); }} />}
+        {showFigures && <FiguresView id={id} usesCloud={project.uses_cloud} figures={project.figures} state={state} onChange={(figures) => { setProject({ ...project, figures }); void load(); }} />}
         <div hidden={showFigures}>
         <ol className="steps">
           {STEPS.map((item, index) => {
             const past = index < position;
+            // Older projects have no questions, and without answers there is no correction.
+            const skipped = (item.key === "questions" && !state.questions) || (item.key === "revision" && !state.changed?.length) || (item.key === "patents" && !state.patents?.length);
             return (
               <li key={item.key}>
-                <button type="button" className={index === position ? "pill current" : past ? "pill past" : "pill"}
-                  aria-current={index === position ? "step" : undefined} disabled={!past || running}
-                  title={past ? "Bu adıma dön" : undefined} onClick={() => goBack(item.key as Step)}>
-                  {past ? "✓" : index + 1} {item.label}
+                <button type="button" className={index === position ? "pill current" : past && !skipped ? "pill past" : "pill"}
+                  aria-current={index === position ? "step" : undefined} disabled={!past || skipped || running}
+                  title={skipped && past ? "Bu adım atlandı" : past ? "Bu adıma dön" : undefined} onClick={() => goBack(item.key as Step)}>
+                  {past ? (skipped ? "–" : "✓") : index + 1} {item.label}
                 </button>
               </li>
             );
@@ -140,7 +154,7 @@ export function ProjectView({ id, onChange, onDeleted }: Props) {
                 <p className="small muted">{(progress.done ?? 0) + 1} / {progress.total}{progress.name ? ` · ${progress.name}` : ""}</p>
               </>
             )}
-            <p className="small muted">Model bu bilgisayarda çalışıyor. Sayfayı kapatsanız da işlem sürer.</p>
+            <p className="small muted">{project.uses_cloud ? "İnternetteki model çalışıyor." : "Model bu bilgisayarda çalışıyor."} Sayfayı kapatsanız da işlem sürer.</p>
           </section>
         )}
         {status === "error" && (
@@ -150,11 +164,25 @@ export function ProjectView({ id, onChange, onDeleted }: Props) {
             <button type="button" className="primary" onClick={() => void act(() => api.retry(id))}>Kaldığı yerden devam et</button>
           </section>
         )}
+        {status === "waiting" && ["parts", "questions", "revision"].includes(step) && project.figures.length > 0 && (
+          <div className="thumbs wide-thumbs">
+            {project.figures.map((figure) => (
+              <a key={figure.id} href={api.figureUrl(id, figure.id, figureVersion(figure, state.references))} target="_blank" rel="noreferrer" title={`Şekil ${figure.number}, büyütmek için tıklayın`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={api.figureUrl(id, figure.id, figureVersion(figure, state.references))} alt={figure.caption || `Şekil ${figure.number}`} />
+              </a>
+            ))}
+          </div>
+        )}
         {status === "waiting" && step === "parts" && <PartsStep key={formKey} id={id} state={state} onAnswer={answer} />}
+        {status === "waiting" && step === "questions" && <QuestionsStep key={formKey} id={id} state={state} onAnswer={answer} />}
+        {status === "waiting" && step === "revision" && <PartsStep key={formKey} id={id} state={state} revision onAnswer={answer} />}
+        {status === "waiting" && step === "patents" && <PatentsStep key={formKey} state={state} onAnswer={answer} />}
         {status === "waiting" && step === "definitions" && <DefinitionsStep key={formKey} id={id} state={state} onAnswer={answer} />}
         {status === "waiting" && step === "plan" && <PlanStep key={formKey} state={state} onAnswer={answer} />}
         {status === "waiting" && step === "claims" && <ClaimsStep key={formKey} state={state} onAnswer={answer} />}
-        {status === "done" && <FinishedStep id={id} state={state} onShared={onChange} />}
+        {status === "waiting" && step === "specification" && <SpecificationStep key={formKey} state={state} onAnswer={answer} />}
+        {status === "done" && <FinishedStep id={id} state={state} onShared={onChange} onReview={() => goBack("claims")} />}
         </div>
       </main>
       {draft.definitions && <DraftPanel id={id} state={draft} version={project.updated_at} />}

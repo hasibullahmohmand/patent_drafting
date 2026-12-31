@@ -6,7 +6,7 @@ import docx
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt, RGBColor
 
-from patent_api.services.figures import add_figure_list, with_numerals
+from patent_api.services.figures import add_figure_list, as_shown, with_numerals
 
 
 def add_text(document, text: str) -> None:
@@ -18,8 +18,35 @@ def add_text(document, text: str) -> None:
         run.font.color.rgb = RGBColor(0xC0, 0x28, 0x28)
 
 
+def question_file(title: str, questions: list[dict]) -> bytes:
+    """The questions with room for the answers, to be sent to the inventor."""
+    document = docx.Document()
+    document.styles["Normal"].font.name, document.styles["Normal"].font.size = "Calibri", Pt(11)
+    document.add_heading(f"Buluşçuya sorular: {title}", 1)
+    document.add_paragraph("Lütfen her sorunun altına kısa ve açık bir cevap yazın. Bilmediğiniz veya karar verilmemiş olanlara “bilinmiyor” yazabilirsiniz.")
+    for number, item in enumerate(questions, start=1):
+        table = document.add_table(2, 1, style="Table Grid")
+        table.cell(0, 0).paragraphs[0].add_run(f"{number}. {item['question']}").bold = True
+        table.rows[1].height = Cm(2)
+        document.add_paragraph()
+    output = io.BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+def read_answers(content: bytes, questions: list[dict]) -> list[dict]:
+    """The answers from a filled question file, matched with the text of the question; empty for another document."""
+    try:
+        tables = docx.Document(io.BytesIO(content)).tables
+    except Exception as error:  # a damaged file raises many kinds of errors
+        raise ValueError("Bu dosya okunamadı. Doldurulmuş Word dosyasını seçin.") from error
+    written = {t.cell(0, 0).text.partition(". ")[2].strip(): t.cell(1, 0).text.strip() for t in tables if len(t.rows) == 2}
+    if not any(item["question"] in written for item in questions):
+        return []  # some other document, see `statements`
+    return [{**item, "answer": written.get(item["question"], "")} for item in questions]
+
+
 def word_file(title: str, state: dict, figures: list[dict]) -> bytes:
-    state = add_figure_list(state, figures)
     document = docx.Document()
     normal = document.styles["Normal"]
     normal.font.name, normal.font.size = "Times New Roman", Pt(12)
@@ -32,7 +59,9 @@ def word_file(title: str, state: dict, figures: list[dict]) -> bytes:
         paragraph.paragraph_format.keep_with_next = True
         paragraph.add_run(text).bold = True
 
-    document.sections[0].header.paragraphs[0].text = "TASLAK – uzman incelemesi gerekir"
+    document.sections[0].header.paragraphs[0].text = (
+        "UZMAN ONAYLI TASLAK" if state.get("specification_approved")
+        else "TASLAK – denetim ve uzman onayı tamamlanmadı")
     if state.get("specification"):
         heading("TARİFNAME")
         heading(title.replace("i", "İ").upper())
@@ -48,7 +77,7 @@ def word_file(title: str, state: dict, figures: list[dict]) -> bytes:
         document.add_page_break()
         paragraph = document.add_paragraph()
         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        picture = with_numerals(bytes(figure["image"]), figure["marks"], state.get("references", {}))
+        picture = with_numerals(as_shown(bytes(figure["image"]), figure.get("labels"), state.get("references", {})), figure["marks"], state.get("references", {}))
         shape = paragraph.add_run().add_picture(io.BytesIO(picture), width=Cm(16))
         if shape.height > Cm(21):  # a tall drawing must fit on the page with its number
             shape.width, shape.height = int(shape.width * Cm(21) / shape.height), Cm(21)

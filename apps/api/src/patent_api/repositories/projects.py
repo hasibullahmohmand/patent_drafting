@@ -22,8 +22,8 @@ class ProjectRepository:
         rows = self._all(query, *values)
         return rows[0] if rows else None
 
-    def create(self, title: str, documents: list[str]) -> str:
-        row = self._one("INSERT INTO projects (title, documents, status) VALUES (%s, %s, 'running') RETURNING id", title, documents)
+    def create(self, title: str, documents: list[str], uses_cloud: bool = False) -> str:
+        row = self._one("INSERT INTO projects (title, documents, uses_cloud, status) VALUES (%s, %s, %s, 'running') RETURNING id", title, documents, uses_cloud)
         return str(row["id"])
 
     def newest_first(self) -> list[dict]:
@@ -66,31 +66,51 @@ class ProjectRepository:
         written = {clean(option["text"]) for suggestion in suggestions for option in suggestion["options"]}
         for item in chosen:
             self._all(
-                """INSERT INTO approved_definitions (project_id, element_name, name_norm, version, text, unchanged, approved_by)
-                   SELECT %(project)s, %(name)s, %(norm)s, coalesce(max(version), 0) + 1, %(text)s, %(unchanged)s, %(by)s
+                """INSERT INTO approved_definitions (project_id, element_name, name_norm, version, text, unchanged, approved_by, source_ids)
+                   SELECT %(project)s, %(name)s, %(norm)s, coalesce(max(version), 0) + 1, %(text)s, %(unchanged)s, %(by)s, %(sources)s
                    FROM approved_definitions WHERE project_id = %(project)s AND name_norm = %(norm)s
                    HAVING coalesce((SELECT text FROM approved_definitions WHERE project_id = %(project)s AND name_norm = %(norm)s
-                                    ORDER BY version DESC LIMIT 1), '') <> %(text)s""",
+                                    ORDER BY version DESC LIMIT 1), '') <> %(text)s
+                       OR coalesce((SELECT source_ids FROM approved_definitions WHERE project_id = %(project)s AND name_norm = %(norm)s
+                                    ORDER BY version DESC LIMIT 1), '{}'::text[]) <> %(sources)s::text[]""",
                 named={"project": project_id, "name": item["name"], "norm": normalize(item["name"]), "text": item["text"],
-                   "unchanged": clean(item["text"]) in written, "by": approved_by})
+                   "unchanged": clean(item["text"]) in written, "by": approved_by, "sources": item.get("source_ids", [])})
 
-    def save_claims(self, project_id: str, claims: list[dict], problems: list[str]) -> None:
+    def save_claims(self, project_id: str, claims: list[dict], problems: list[str], validation: dict | None = None) -> None:
         self._all(
-            """INSERT INTO claim_versions (project_id, version, claims, problems)
-               SELECT %s, coalesce(max(version), 0) + 1, %s, %s FROM claim_versions WHERE project_id = %s""",
-            project_id, Jsonb(claims), Jsonb(problems), project_id)
+            """INSERT INTO claim_versions (project_id, version, claims, problems, validation)
+               SELECT %s, coalesce(max(version), 0) + 1, %s, %s, %s FROM claim_versions WHERE project_id = %s""",
+            project_id, Jsonb(claims), Jsonb(problems), Jsonb(validation or {}), project_id)
 
-    def add_figure(self, project_id: str, image: bytes) -> None:
-        self._all("INSERT INTO figures (project_id, image) VALUES (%s, %s)", project_id, image)
+    def save_specification(self, project_id: str, sections: list[dict], validation: dict, approved: bool) -> None:
+        self._all(
+            """INSERT INTO specification_versions (project_id, version, sections, validation, approved)
+               SELECT %s, coalesce(max(version), 0) + 1, %s, %s, %s FROM specification_versions WHERE project_id = %s""",
+            project_id, Jsonb(sections), Jsonb(validation), approved, project_id)
+
+    def add_figure(self, project_id: str, image: bytes, is_line: bool = True) -> None:
+        self._all("INSERT INTO figures (project_id, image, is_line) VALUES (%s, %s, %s)", project_id, image, is_line)
 
     def figures(self, project_id: str, with_image: bool = False) -> list[dict]:
-        columns = "id, caption, marks" + (", image" if with_image else "")
+        columns = "id, caption, marks, detail, is_line, labels" + (", image" if with_image else "")
         rows = self._all(f"SELECT {columns} FROM figures WHERE project_id = %s ORDER BY id", project_id)
         return [{**row, "number": number} for number, row in enumerate(rows, start=1)]
 
     def figure_image(self, project_id: str, figure_id: int) -> bytes | None:
         row = self._one("SELECT image FROM figures WHERE project_id = %s AND id = %s", project_id, figure_id)
         return bytes(row["image"]) if row else None
+
+    def original_picture(self, project_id: str, figure_id: int) -> bytes | None:
+        row = self._one("SELECT coalesce(original, image) AS image FROM figures WHERE project_id = %s AND id = %s", project_id, figure_id)
+        return bytes(row["image"]) if row else None
+
+    def set_line_drawing(self, project_id: str, figure_id: int, image: bytes, detail: int) -> None:
+        """The picture of the inventor is kept, so the expert can always go back (detail 0)."""
+        self._all("""UPDATE figures SET original = coalesce(original, image), image = %s, detail = %s
+                     WHERE project_id = %s AND id = %s""", image, detail, project_id, figure_id)
+
+    def set_labels(self, project_id: str, figure_id: int, labels: list[dict]) -> None:
+        self._all("UPDATE figures SET labels = %s WHERE project_id = %s AND id = %s", Jsonb(labels), project_id, figure_id)
 
     def update_figure(self, project_id: str, figure_id: int, caption: str, marks: list[dict]) -> bool:
         return self._one("UPDATE figures SET caption = %s, marks = %s WHERE project_id = %s AND id = %s RETURNING id",
@@ -102,9 +122,10 @@ class ProjectRepository:
     def history(self, project_id: str) -> dict:
         return {
             "definitions": self._all(
-                """SELECT element_name, version, text, unchanged, approved_by, approved_at, is_shared FROM approved_definitions
+                """SELECT element_name, version, text, source_ids, unchanged, approved_by, approved_at, is_shared FROM approved_definitions
                    WHERE project_id = %s ORDER BY name_norm, version DESC""", project_id),
-            "claims": self._all("SELECT version, claims, problems, created_at FROM claim_versions WHERE project_id = %s ORDER BY version DESC", project_id),
+            "claims": self._all("SELECT version, claims, problems, validation, created_at FROM claim_versions WHERE project_id = %s ORDER BY version DESC", project_id),
+            "specifications": self._all("SELECT version, sections, validation, approved, created_at FROM specification_versions WHERE project_id = %s ORDER BY version DESC", project_id),
         }
 
     def metrics(self) -> dict:

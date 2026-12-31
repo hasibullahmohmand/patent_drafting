@@ -38,14 +38,28 @@ export function DraftPanel({ id, state, version }: { id: string; state: DraftSta
         {tab === "Tarifname" && (state.specification ? <SpecificationText sections={state.specification} /> : <p className="muted">İstemler onaylanınca yazılacak.</p>)}
         {tab === "Kontroller" && (!claims.length ? <p className="muted">İstemler kurulunca kontrol edilir.</p> : (
           <ul className="checks">
-            {problems.length === 0 && <li className="ok">Terimler, numaralar ve bağlılıklar tutarlı</li>}
+            {problems.length === 0 && <li className={state.claims_review?.passed ? "ok" : "info"}>{state.claims_review?.passed ? "Son istem denetiminde açık sorun kalmadı" : "Son denetim henüz tamamlanmadı"}</li>}
             {problems.map((problem) => <li key={problem} className="bad">{problem}</li>)}
             <li className="info">Kapsam ve patentlenebilirlik kararı uzmana aittir</li>
           </ul>
         ))}
+        {tab === "Kontroller" && !!state.claim_traceability?.length && <details>
+          <summary>İstem–unsur–kaynak bağlantıları</summary>
+          <p className="small muted">Kurumsal kayıtlar ifade kaynağıdır; güncel buluşun teknik özelliklerini tek başına doğrulamaz.</p>
+          {state.claim_traceability.map((row, index) => <div key={index} className="draft-card">
+            <strong>İstem {row.claim} · {row.element} ({row.reference})</strong>
+            <p className="small">Kurumsal kaynak: {row.corporate_source_ids.join(", ") || "yok"} · Rapor maddesi: {row.report_numbers.join(", ") || "eşlenmedi"}</p>
+            <p className="quote">{row.evidence || "Kaynak cümlesi belirtilmedi"}</p>
+            {!row.evidence_in_source && <p className="warning">Bu cümle kaynak metinde aynen doğrulanamadı.</p>}
+          </div>)}
+        </details>}
         {tab === "Sürümler" && (
-          history?.definitions.length || history?.claims.length ? (
+          history?.definitions.length || history?.claims.length || history?.specifications?.length ? (
             <>
+              {history.specifications?.map((item) => <details key={`spec-${item.version}`} className="draft-card">
+                <summary>Tarifname, sürüm {item.version} · {item.approved ? "uzman onaylı" : "incelemede"}</summary>
+                <SpecificationText sections={item.sections} />
+              </details>)}
               {history.claims.map((item) => (
                 <details key={item.version} className="draft-card"><summary>İstem takımı, sürüm {item.version}</summary>
                   {item.claims.map((claim) => <p key={claim.number}>{claim.number}. {claim.text}</p>)}</details>
@@ -60,7 +74,7 @@ export function DraftPanel({ id, state, version }: { id: string; state: DraftSta
           ) : <p className="muted">Henüz onaylı sürüm yok.</p>
         )}
       </div>
-      {claims.length > 0 && <a className="secondary wide" href={api.wordUrl(id)}>Word olarak indir</a>}
+      {claims.length > 0 && <a className="secondary wide" href={api.wordUrl(id)}>{state.specification_approved ? "Word olarak indir" : "İnceleme taslağını indir"}</a>}
     </aside>
   );
 }

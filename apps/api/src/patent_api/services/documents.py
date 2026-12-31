@@ -39,6 +39,20 @@ def read_pdf(content: bytes) -> str:
     return re.sub(r"(?<![.!?:\n])\n(?=[a-zçğıöşü])", " ", text)  # join lines that were cut by the page width
 
 
+def scanned_pages(file_name: str, content: bytes) -> list[bytes]:
+    """The picture of every page if the PDF has no text at all, otherwise an empty list."""
+    if Path(file_name).suffix.lower() != ".pdf":
+        return []
+    try:
+        pages = PdfReader(io.BytesIO(content)).pages
+        if any(len((page.extract_text() or "").strip()) > 30 for page in pages):
+            return []
+        images = [[image.data for image in page.images] for page in pages]
+    except Exception:  # a damaged file raises many kinds of errors
+        return []
+    return [max(page, key=len) for page in images if page]
+
+
 def read_document(file_name: str, content: bytes) -> str:
     """Raises ValueError with a message for the user."""
     kind = Path(file_name).suffix.lower()
@@ -59,5 +73,5 @@ def read_document(file_name: str, content: bytes) -> str:
         raise ValueError(f"{file_name} okunamadı.") from error
     text = re.sub(r"\n{3,}", "\n\n", hide_private_data(text)).strip()
     if not text:
-        raise ValueError(f"{file_name} içinde metin yok. Taranmış bir belge olabilir.")
+        raise ValueError(f"{file_name} içinde metin yok. Buluşu metin kutusuna kendiniz yazabilirsiniz.")
     return text

@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 
 from packages.rag.clean_data import COLUMNS, build
-from packages.rag.corporate_search import CorporateSearch, remove_reference_numbers, take_turns
+from packages.rag.corporate_search import CorporateSearch, RetrievalPolicy, reciprocal_rank_fusion, remove_reference_numbers, take_turns
 
 # Small invented data: the real workbook must not be needed for tests.
 ROWS = [
@@ -98,15 +98,15 @@ def test_part_with_another_name_is_found_by_meaning(table):
     assert all(record.similar_meaning and not record.same_name for record in found)
 
 
-def test_meaning_cannot_push_out_the_same_name(table):
-    # The function talks about dust, but the expert asked for a "fikstür".
+def test_same_name_with_incompatible_function_is_not_a_corporate_match(table):
+    # A matching name alone cannot overrule the current function.
     found = CorporateSearch(table, FakeEmbedder()).search("fikstür", function="toz tutar", limit=2)
-    assert "fikstür" in [record.element_name for record in found]
+    assert "fikstür" not in [record.element_name for record in found]
 
 
 def test_excluded_patent_is_not_found_by_meaning_either(table):
     found = CorporateSearch(table, FakeEmbedder()).search("kutu", exclude_patents={"P0002"})
-    assert found and all(record.patent != "P0002" for record in found)
+    assert found == []  # excluding the only suitable source must not return an unrelated match
 
 
 def test_vectors_are_calculated_only_once(table):
@@ -134,3 +134,46 @@ def test_other_names_come_only_from_the_meaning_search(table):
     question = {"element_name": "kutu", "function": "parçaları tutan toz deposu", "limit": 2}
     assert "P0001" in [record.patent for record in CorporateSearch(table).search(**question)]
     assert {r.patent for r in CorporateSearch(table, FakeEmbedder()).search(**question)} == {"P0002"}
+
+
+def test_explanatory_parentheses_survive_reference_cleanup():
+    assert remove_reference_numbers("kapak (cap, kapak) (12a), hazne (sump) ve mil (4, 5)") == "kapak (cap, kapak), hazne (sump) ve mil"
+
+
+def test_weak_dense_results_are_rejected_even_when_top_ranked(table):
+    class Weak(FakeEmbedder):
+        def query(self, text):
+            return np.array([0.1, 0.1], dtype=np.float32)
+    assert CorporateSearch(table, Weak()).search("bilinmeyen parça") == []
+
+
+def test_title_and_other_parts_alone_cannot_identify_an_unknown_element(search):
+    assert search.search("bilinmeyen parça", title="montaj fikstürü", other_elements=["lazer", "fikstür"]) == []
+
+
+def test_only_explicit_synonym_mapping_counts_as_a_term_match(table):
+    index = CorporateSearch(table, synonyms={"kutu": "toz haznesi"})
+    found = index.search("kutu")
+    assert found and all(r.element_name == "toz haznesi" and r.match_kind == "synonym" for r in found)
+
+
+def test_rrf_combines_candidate_positions_without_using_score_scales():
+    scores = reciprocal_rank_fusion([0, 1], [2, 1])
+    assert scores[1] > scores[0] == scores[2]
+
+
+def test_database_shaped_records_and_files_use_identical_ranking(table):
+    file_index = CorporateSearch(table, FakeEmbedder())
+    rows = file_index.table.to_dict("records")
+    for row, vector in zip(rows, file_index.vectors):
+        row["embedding"] = vector
+    database_index = CorporateSearch.from_records(rows, FakeEmbedder())
+    for query in [dict(element_name="lazer", title="eklemeli imalat", other_elements=["toz haznesi"]),
+                  dict(element_name="kutu"), dict(element_name="kutu", exclude_patents={"P0002"})]:
+        assert database_index.search(**query) == file_index.search(**query)
+
+
+def test_close_meaning_is_enough_without_common_words(table):
+    # An inventor says "depo", the patent says "toz haznesi": no common word, the same meaning.
+    found = CorporateSearch(table, FakeEmbedder()).search("depo", function="pislikleri biriktirir", limit=5)
+    assert any(record.element_name == "toz haznesi" and record.function_overlap == 0 for record in found)

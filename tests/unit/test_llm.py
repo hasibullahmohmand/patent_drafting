@@ -35,3 +35,20 @@ def test_cloud_model_is_used_for_public_text(monkeypatch):
 def test_missing_key_gives_a_clear_error():
     with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
         get_llm(CLOUD_MODEL, confidential=False)
+
+
+def test_new_claude_models_are_not_forced_to_call_a_function(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+
+    def choice(model):
+        chain = get_llm(f"openrouter:{model}", confidential=False).with_structured_output({"title": "T", "description": "d", "type": "object", "properties": {}})
+        return next(step.kwargs["tool_choice"] for step in chain.steps if hasattr(step, "kwargs"))
+
+    assert choice("anthropic/claude-sonnet-5.6") == "auto"
+    assert choice("openai/gpt-6.2-sol") != "auto"
+
+
+def test_cloud_models_are_not_asked_more_than_twenty_times_per_minute(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    limiter = get_llm(CLOUD_MODEL, confidential=False).rate_limiter
+    assert limiter.max_bucket_size + 60 * limiter.requests_per_second < 20

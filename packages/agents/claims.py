@@ -57,6 +57,7 @@ class ApprovedDefinition:
 
     name: str
     text: str
+    source_ids: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -197,6 +198,22 @@ def according_to_claim(number: int) -> str:
     return claim_reference(number, DATIVE, DATIVE_TENS)
 
 
+def with_partner(items: list[ApprovedDefinition], names: list[str]) -> list[list[ApprovedDefinition]]:
+    """Two parts that describe each other ('kanatçık' on a 'halka', 'halka' with the 'kanatçık') share one claim.
+
+    In two claims the first one would use a part that is not introduced yet.
+    """
+    left, groups = list(items), []
+    while left:
+        item = left.pop(0)
+        partner = next((other for other in left if other.name != item.name and other.name in mentioned(item.text, names)
+                        and item.name in mentioned(other.text, names)), None)
+        if partner:
+            left.remove(partner)
+        groups.append([item, partner] if partner else [item])
+    return groups
+
+
 def write_claims(
     title: str, definitions: list[ApprovedDefinition], plan: ClaimPlan, style: Style = "characterized"
 ) -> ClaimSet:
@@ -217,6 +234,8 @@ def write_claims(
     new_parts = in_reading_order([d for d in first if d.name in plan.new], {d.name for d in known_parts}, names)
     order = [d.name for d in known_parts + new_parts]
     later = in_reading_order(later, set(order), names)
+    groups = with_partner(later, names)  # one claim each
+    later = [item for group in groups for item in group]
     references = {TITLE_NUMERAL: title, **number_elements(order + [d.name for d in later])}
     parts_only = {number: name for number, name in references.items() if number != TITLE_NUMERAL}
 
@@ -239,7 +258,7 @@ def write_claims(
         text = f"{start}{middle}bir {title} ({TITLE_NUMERAL})."
     claims = [Claim(number=1, text=capital(text))]
 
-    for number, items in [(1, known_parts + new_parts), *((n, [d]) for n, d in enumerate(later, start=2))]:
+    for number, items in [(1, known_parts + new_parts), *enumerate(groups, start=2)]:
         for item in items:
             for name in unclear_names(item.text, names):
                 problems.append(f"{number}. istemde '{item.name}' tanımındaki '{name}' numara alamadı. Hangileri olduğunu yazın, "
@@ -247,8 +266,9 @@ def write_claims(
 
     introduced = dict.fromkeys(order, 1)  # part -> claim that introduces it
     available = {1: set(order)}  # claim -> every part that is known there
-    for number, item in enumerate(later, start=2):
-        needed = set(mentioned(item.text, names)) - {item.name}
+    for number, group in enumerate(groups, start=2):
+        item = group[0]
+        needed = {name for part in group for name in mentioned(part.text, names)} - {part.name for part in group}
         if item.name in introduced:
             needed.add(item.name)  # a second definition continues the claim that introduced the part
         closest = max((introduced[name] for name in needed if name in introduced), default=1)
@@ -256,10 +276,11 @@ def write_claims(
         for name in sorted(needed - available[parent]):
             problems.append(f"{number}. istem '{name}' unsurunu kullanıyor ama bağlı olduğu {parent}. istemde bu unsur yok.")
         if style == "two_part":
-            text = f"{according_to_claim(parent)} göre bir {title} ({TITLE_NUMERAL}) olup, özelliği; {joined([item])} içermesidir."
+            text = f"{according_to_claim(parent)} göre bir {title} ({TITLE_NUMERAL}) olup, özelliği; {joined(group)} içermesidir."
         else:
-            text = f"{joined([item])} ile karakterize edilen {like_claim(parent)} gibi bir {title} ({TITLE_NUMERAL})."
+            text = f"{joined(group)} ile karakterize edilen {like_claim(parent)} gibi bir {title} ({TITLE_NUMERAL})."
         claims.append(Claim(number=number, depends_on=parent, text=capital(text)))
-        introduced.setdefault(item.name, number)
-        available[number] = available[parent] | {item.name}
+        for part in group:
+            introduced.setdefault(part.name, number)
+        available[number] = available[parent] | {part.name for part in group}
     return ClaimSet(claims, references, problems)

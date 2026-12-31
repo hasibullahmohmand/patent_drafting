@@ -14,9 +14,11 @@ from pydantic import Field
 from packages.agents.critic import check_support
 from packages.agents.element_definitions import ends_with_name, tidy
 from packages.agents.invention_analysis import mentions
+from packages.agents.relations import PLACES
 from packages.domain.schemas import Schema
 
 MAX_ATTEMPTS = 2
+UNCHANGED = "Model farklı bir metin yazamadı."
 QUANTITIES = ("en az bir", "en az iki", "en az üç", "birden fazla", "birinci", "ikinci", "tek")
 
 SYSTEM_PROMPT = """Sen bir patent mühendisine yardım eden bir asistansın.
@@ -55,7 +57,11 @@ def changed_scope(old: str, new: str, name: str, other_names: list[str]) -> list
         if (quantity in old.lower()) != (quantity in new.lower()):
             problems.append(f"'{quantity}' {'çıkarılmış' if quantity in old.lower() else 'eklenmiş'}.")
     if new.strip().lower() == old.strip().lower():
-        problems.append("Metin değişmemiş.")
+        problems.append(UNCHANGED)
+    # 'gövdenin üzerinde bulunan kapak' -> 'gövdenin üzerindeki açıklığı kapatan kapak': now the opening is there
+    moved = re.search(rf"\b({PLACES})ki (?!(?:en az \w+ )?{re.escape(name.lower())})", new.lower())
+    if moved and moved[1] in old.lower() and f"{moved[1]}ki" not in old.lower():
+        problems.append(f"'{moved[1]}' artık başka bir sözcüğü anlatıyor.")
     return problems
 
 

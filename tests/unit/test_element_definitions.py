@@ -169,3 +169,10 @@ def test_only_the_last_option_gets_at_least():
 ])
 def test_small_mistakes_are_corrected(text, expected):
     assert tidy(text, ["flanş", "gövde", "uzantı", "kanat"], "Flanş üst üste gelip kenetleniyor.") == expected
+
+
+def test_old_name_of_another_part_is_sent_back_to_the_model():
+    old = options(texts=("cluster casing'e bağlayan", "tutan", "kilitleyen"))
+    model = FakeModel(old, options())
+    suggest_definitions(model, ELEMENT, "katlanır kanat", [], None, {"cluster casing": "mahfaza"})
+    assert "'cluster casing' yazılmış. Onun yerine 'mahfaza' yaz" in model.requests[1][-1].content

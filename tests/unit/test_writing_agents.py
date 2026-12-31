@@ -32,7 +32,7 @@ def test_good_rewrite_has_no_warning():
 @pytest.mark.parametrize("new, word", [
     ("üzerinde yer alan en az bir kilit pimi", "gövde"), ("gövde ve kapak üzerinde yer alan en az bir kilit pimi", "kapak"),
     ("gövde üzerinde duran kilit pimi", "en az bir"), ("gövde üzerinde 5 mm uzanan en az bir kilit pimi", "Sayılar"),
-    ("en az bir kilit pimi gövde üzerindedir", "bitmiyor"), (OLD, "değişmemiş")])
+    ("en az bir kilit pimi gövde üzerindedir", "bitmiyor"), (OLD, "farklı bir metin")])
 def test_changed_scope_is_noticed(new, word):
     assert any(word in problem for problem in changed_scope(OLD, new, "kilit pimi", ["gövde", "kapak"]))
 

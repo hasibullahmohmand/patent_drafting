@@ -17,9 +17,25 @@ CREATE TABLE IF NOT EXISTS definitions (
     old_reference    text NOT NULL,          -- never copied into a new claim
     definition       text NOT NULL,          -- without the old numerals
     is_uninformative boolean NOT NULL,
-    embedding        vector(768)             -- EmbeddingGemma 2; empty for uninformative ones
+    embedding        vector(768)             -- see corpus_revision.embedding_model; empty for uninformative ones
 );
 CREATE INDEX IF NOT EXISTS definitions_name ON definitions (name_norm);
+ALTER TABLE definitions ADD COLUMN IF NOT EXISTS source_title text NOT NULL DEFAULT '';
+ALTER TABLE definitions ADD COLUMN IF NOT EXISTS source_elements text NOT NULL DEFAULT '';
+
+-- Only expert-maintained aliases belong here; vector neighbours are not synonyms.
+CREATE TABLE IF NOT EXISTS term_aliases (
+    alias text PRIMARY KEY,
+    canonical text NOT NULL,
+    approved_by text NOT NULL,
+    approved_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS corpus_revision (
+    id integer PRIMARY KEY CHECK (id = 1),
+    version bigint NOT NULL DEFAULT 0
+);
+ALTER TABLE corpus_revision ADD COLUMN IF NOT EXISTS embedding_model text NOT NULL DEFAULT ''; -- vectors of two models cannot be compared
+INSERT INTO corpus_revision (id) VALUES (1) ON CONFLICT DO NOTHING;
 
 -- 2. New inventions
 CREATE TABLE IF NOT EXISTS projects (
@@ -59,6 +75,20 @@ CREATE TABLE IF NOT EXISTS claim_versions (
     PRIMARY KEY (project_id, version)
 );
 
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS uses_cloud boolean NOT NULL DEFAULT false; -- invented or published, a cloud model may read it
+ALTER TABLE approved_definitions ADD COLUMN IF NOT EXISTS source_ids text[] NOT NULL DEFAULT '{}';
+ALTER TABLE claim_versions ADD COLUMN IF NOT EXISTS validation jsonb NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS specification_versions (
+    project_id uuid NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+    version integer NOT NULL,
+    sections jsonb NOT NULL,
+    validation jsonb NOT NULL,
+    approved boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, version)
+);
+
 -- Drawings of the inventor. Numbers are not stored: they always come from the current claims.
 CREATE TABLE IF NOT EXISTS figures (
     id         bigserial PRIMARY KEY,
@@ -67,6 +97,10 @@ CREATE TABLE IF NOT EXISTS figures (
     image      bytea NOT NULL,               -- PNG
     marks      jsonb NOT NULL DEFAULT '[]'   -- [{"name": "flanş", "x": 0.4, "y": 0.2}], 0..1 from the top left
 );
+ALTER TABLE figures ADD COLUMN IF NOT EXISTS original bytea;                       -- picture of the inventor, if `image` was made from it
+ALTER TABLE figures ADD COLUMN IF NOT EXISTS detail smallint NOT NULL DEFAULT 0;    -- 0: as sent, 1..3: line drawing with this much detail
+ALTER TABLE figures ADD COLUMN IF NOT EXISTS labels jsonb;                         -- old numerals and words in the picture, NULL: not read yet
+ALTER TABLE figures ADD COLUMN IF NOT EXISTS is_line boolean NOT NULL DEFAULT true; -- false: a colour picture, not allowed in an application
 
 -- Durations for the evaluation. Contains no text of an invention.
 CREATE TABLE IF NOT EXISTS events (
