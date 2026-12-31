@@ -30,6 +30,7 @@ export function Workspace() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [inspOpen, setInspOpen] = useState(true);
+  const uploading = stage.id === "upload" && !view; // new run: the inspector is hidden during document upload
 
   const go = useCallback((params: Record<string, string | null>) => {
     const q = new URLSearchParams();
@@ -147,7 +148,7 @@ export function Workspace() {
         <span className="spacer" />
         {health && <span className="muted">API ok · external calls {health.external_calls_enabled ? "enabled" : "disabled"} · no hosted tracing</span>}
       </header>
-      <div className={`ws-body ${inspOpen ? "" : "insp-closed"}`}>
+      <div className={`ws-body ${uploading ? "no-insp" : inspOpen ? "" : "insp-closed"}`}>
         <nav className="ws-nav">
           {STAGES.map((s, i) => {
             const st = statuses[s.id];
@@ -173,8 +174,8 @@ export function Workspace() {
             {STAGES.findIndex((s) => s.id === stage.id) < STAGES.length - 1 && <button onClick={() => go({ stage: STAGES[STAGES.findIndex((s) => s.id === stage.id) + 1].id })}>next stage →</button>}
           </div>
         </main>
-        <Inspector key={stage.id + (view?.run_id ?? "")} stage={stage} view={view} registry={registry} spans={spans} open={inspOpen} setOpen={setInspOpen}
-          onEvaluate={view && view.state?.final ? evaluate : undefined} evalBusy={busy} />
+        {!uploading && <Inspector key={stage.id + (view?.run_id ?? "")} stage={stage} view={view} registry={registry} spans={spans} open={inspOpen} setOpen={setInspOpen}
+          onEvaluate={view && view.state?.final ? evaluate : undefined} evalBusy={busy} />}
       </div>
     </div>
   );

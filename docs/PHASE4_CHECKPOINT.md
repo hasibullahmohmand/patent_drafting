@@ -120,3 +120,17 @@ Still to do:
    - complete the judge validation for the remaining items only;
    - tighten the judge's evidence rule;
    - prepare Docker.
+
+## Final handoff additions (commits e2ca664 and the upload-UI commit)
+
+| Feature | Status |
+|---|---|
+| Four-card Turkish upload screen | Implemented and built; browser screenshot `16_upload_four_cards.png`. Cards: BBF, Araştırma Raporu, Teknik Görseller, Buluş Soru-Cevapları. Each has drag-and-drop, preview and remove. Role comes from the card, title from the filename, classification is confidential by default. There are no classification, title or role controls in the cards, and the Agent Inspector is hidden during upload. |
+| Execution mode and authorization (Geliştirici Ayarları) | Backend tested (`apps/api/tests/test_upload_panel.py`). Yerel model is refused (no local generator installed). OpenRouter requires the exact declaration plus a name, recorded with a timestamp. Confidential content is never sent externally. |
+| Remove an upload (`DELETE /api/documents/{id}`) and the leakage-exclusion patent ID | Implemented and tested |
+| Visual grounding pipeline: PyMuPDF and RapidOCR reference boxes kept separate from component boxes; local Qwen2.5-VL backend | Implemented and unit-tested; **not executed**, because this machine has no CUDA GPU and no cached checkpoint. All elements show "not localized". |
+| Visual element inspector, with human review stored in `visual_review.json` | Implemented; review saving tested through the API, not clicked through in a browser |
+| V1–V4 multimodal ablation | Plan only (`multimodal_ablation.py --plan`); not executed |
+| Selector/naming replay | Stopped at 8 records; partial results in `summary_partial.json` |
+
+Upload drag-and-drop with real files was not exercised in a browser. Uploading and previewing were verified through the API.

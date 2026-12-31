@@ -166,3 +166,30 @@ tr.admin td { color: var(--muted); font-style: italic; }
 .lg.ref { border-color: #c27a00; border-style: dashed; }
 .lg.comp { border-color: #2b59c3; }
 .lg.hum { border-color: #1d8a4a; border-style: dotted; }
+
+/* ---- four-card document upload (new run) ---- */
+.ws-body.no-insp { grid-template-columns: 250px minmax(0, 1fr); }
+.upload-screen { max-width: 1100px; }
+.upgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 12px; }
+.upcard { background: #fff; border: 1px solid #e3e6ec; border-radius: 10px; padding: 14px; }
+.upcard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.upcard-hint { margin: 2px 0 10px; }
+.up-req, .up-opt { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+.up-req { background: #e8efff; color: #2450c8; }
+.up-opt { background: #f1f2f5; color: #666; }
+.dropzone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 120px;
+  border: 2px dashed #c9cfdb; border-radius: 8px; background: #fafbfd; cursor: pointer; text-align: center; padding: 12px; }
+.dropzone:hover, .dropzone.over { border-color: #2f6fed; background: #f1f6ff; }
+.dropzone.busy { opacity: .6; cursor: progress; }
+.dz-icon { font-size: 26px; color: #2f6fed; }
+.dz-types { font-size: 11px; }
+.upfiles { list-style: none; margin: 10px 0 0; padding: 0; }
+.upfiles li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #eef0f4; }
+.upname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; font-size: 12px; }
+button.danger { color: #b42318; }
+.up-patent { margin-top: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.up-patent input { min-width: 220px; }
+.dev-settings { margin-top: 14px; }
+.auth-box { border: 1px solid #f0d9a8; background: #fffaf0; border-radius: 8px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.up-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
+button.primary.big { font-size: 15px; padding: 10px 28px; }
