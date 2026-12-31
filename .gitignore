@@ -78,3 +78,22 @@ logs/
 # Docker local overrides
 compose.override.yaml
 docker-compose.override.yaml
+
+# RAG data files (keep .gitkeep tracked, ignore corporate Excel datasets)
+data/raw/*.xlsx
+data/processed/*.xlsx
+data/processed/*.jsonl
+data/processed/*.jsonl.gz
+data/processed/*.zip
+data/processed/*_embeddings*/
+data/processed/*patent_embeddings*
+data/processed/*patents_dataset*
+data/processed/patent_embed_runtime.zip
+data/processed/checkpoints/
+data/processed/*.npy
+data/processed/*.npz
+data/processed/*.f32
+data/evaluation/*
+!data/evaluation/.gitkeep
+evaluations/
+packages/rag/*.xlsx
