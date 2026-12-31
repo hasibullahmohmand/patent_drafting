@@ -6,7 +6,10 @@ Applied *before* retrieval (the candidate filter), not only in evaluation. For o
 * every held-out (test) family of the experiment split is excluded, so development runs never
   read test material and test runs never read other test cases;
 * exact duplicates of any protected text (normalized definition text) are excluded wherever they occur;
-* near-duplicates of protected texts (word 5-shingle Jaccard >= threshold) are excluded by ID.
+* near-duplicates of protected texts (word 5-shingle Jaccard >= threshold) are *review candidates*: they are
+  listed in the audit, and excluded by ID only once confirmed (``confirmed_near_duplicates``). High
+  similarity alone is not leakage: a legitimate historical definition of a common element can be close
+  to a protected text, and excluding it automatically would remove relevant general knowledge.
 
 Protected texts are the definitions of the active family and of all held-out families.
 """
@@ -82,15 +85,17 @@ class LeakagePolicy:
 
 
 def build_policy(corpus: Sequence[CorpusEntry], active_family: str | None, held_out_families: Iterable[str] = (), *,
-                 threshold: float = 0.8) -> LeakagePolicy:
+                 threshold: float = 0.8, confirmed_near_duplicates: Iterable[str] = ()) -> LeakagePolicy:
     held = frozenset(f for f in held_out_families if f)
     excluded = held | ({active_family} if active_family else set())
     protected = frozenset(e.definition_text_normalized for e in corpus if e.family_key in excluded)
     near = near_duplicate_ids(corpus, protected, threshold=threshold, skip_families=frozenset(excluded))
     exact = sum(1 for e in corpus if e.family_key not in excluded and e.definition_text_normalized in protected)
     near_only = {k: v for k, v in near.items() if k not in {e.definition_id for e in corpus if e.definition_text_normalized in protected}}
+    confirmed = frozenset(confirmed_near_duplicates) & frozenset(near_only)
     audit = {"corpus": len(corpus), "excluded_active_family": sum(1 for e in corpus if active_family and e.family_key == active_family),
              "excluded_held_out_families": sum(1 for e in corpus if e.family_key in held and e.family_key != active_family),
-             "excluded_exact_duplicates": exact, "excluded_near_duplicates": len(near_only),
-             "allowed": sum(1 for e in corpus if e.family_key not in excluded and e.definition_text_normalized not in protected and e.definition_id not in near)}
-    return LeakagePolicy(active_family, held, protected, frozenset(near), threshold, audit)
+             "excluded_exact_duplicates": exact, "excluded_near_duplicates": len(confirmed),
+             "near_duplicate_candidates": dict(sorted(near_only.items())), "near_duplicate_threshold": threshold,
+             "allowed": sum(1 for e in corpus if e.family_key not in excluded and e.definition_text_normalized not in protected and e.definition_id not in confirmed)}
+    return LeakagePolicy(active_family, held, protected, confirmed, threshold, audit)

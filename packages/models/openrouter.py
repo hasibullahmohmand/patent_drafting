@@ -158,6 +158,8 @@ class OpenRouterChatModel(BaseChatModel):
     timeout_seconds: float = 120.0
     allow_network: bool | None = None  # None -> read the kill-switch environment variable
     require_parameters: bool = True  # route only to endpoints that honour every sent parameter
+    reasoning_effort: str | None = None  # "low" | "medium" | "high" | "off" (reasoning disabled); sent only when set
+    exclude_reasoning: bool = True  # do not return reasoning text (it is still billed/counted by the provider)
     env_file: Path = DEFAULT_ENV_FILE
     transport: Transport | None = None
 
@@ -191,6 +193,10 @@ class OpenRouterChatModel(BaseChatModel):
             payload["seed"] = self.seed
         if self.json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if self.reasoning_effort == "off":
+            payload["reasoning"] = {"enabled": False}
+        elif self.reasoning_effort:
+            payload["reasoning"] = {"effort": self.reasoning_effort, "exclude": self.exclude_reasoning}
         return payload
 
     def _generate(

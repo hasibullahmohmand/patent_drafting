@@ -34,7 +34,10 @@ def test_near_duplicates_and_policy_audit():
     corpus = _corpus()
     near = near_duplicate_ids(corpus, [corpus[0].definition_text_normalized], threshold=0.6, skip_families=frozenset({"P9101"}))
     assert set(near) == {"b", "c"}
-    pol = build_policy(corpus, "P9101", ["P9300"], threshold=0.6)
+    review = build_policy(corpus, "P9101", ["P9300"], threshold=0.6)  # default: near-duplicates are review candidates only
+    assert {e.definition_id for e in corpus if review.allows(e)} == {"c", "d", "f"}
+    assert review.audit["near_duplicate_candidates"] == {"c": near["c"]} and review.audit["excluded_near_duplicates"] == 0
+    pol = build_policy(corpus, "P9101", ["P9300"], threshold=0.6, confirmed_near_duplicates=["c", "unknown"])
     allowed = {e.definition_id for e in corpus if pol.allows(e)}
     assert allowed == {"d", "f"}
     assert pol.audit["excluded_active_family"] == 1 and pol.audit["excluded_held_out_families"] == 1
@@ -43,7 +46,7 @@ def test_near_duplicates_and_policy_audit():
 
 def test_retriever_respects_held_out_families_and_near_duplicates():
     corpus = _corpus()
-    pol = build_policy(corpus, "P9101", ["P9300"], threshold=0.6)
+    pol = build_policy(corpus, "P9101", ["P9300"], threshold=0.6, confirmed_near_duplicates=["c"])
     r = CaseBoundRetriever(index=KnowledgeBaseIndex(corpus), method="R2_bm25", k=10, family_key="P9101", held_out_texts=pol.protected_texts,
                            element_name="yay", excluded_families=pol.held_out_families, excluded_definition_ids=pol.near_duplicate_ids)
     ids = {d.metadata["definition_id"] for d in r.invoke("yay elemanı kuvvet pin")}
