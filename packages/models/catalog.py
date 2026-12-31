@@ -66,6 +66,57 @@ def verify_candidates(catalog: dict[str, dict]) -> list[dict]:
     return rows
 
 
+FREE_SUFFIX = ":free"
+
+
+def free_variant_id(model_id: str) -> str:
+    return model_id.split(":")[0] + FREE_SUFFIX
+
+
+def verify_free_variants(catalog: dict[str, dict]) -> list[dict]:
+    """Check the explicit ``:free`` variant of every candidate before any inference.
+
+    A variant is ``usable`` only if it is listed, every listed price is exactly zero and it accepts
+    text input. Nothing is substituted: an unusable free variant is reported, never replaced by the
+    paid model.
+    """
+    rows = []
+    for c in CANDIDATES:
+        fid = free_variant_id(c.model_id)
+        entry = catalog.get(fid)
+        if entry is None:
+            rows.append({"label": c.label, "model_id": fid, "paid_model_id": c.model_id, "listed": False, "usable": False,
+                         "reason": "free variant not listed in catalog"})
+            continue
+        pricing = dict(entry.get("pricing") or {})  # every listed price must be zero, whatever its field name
+        nonzero = {k: v for k, v in pricing.items() if _as_float(v) != 0.0}
+        arch = entry.get("architecture") or {}
+        params = entry.get("supported_parameters") or []
+        inputs = arch.get("input_modalities") or []
+        reasons = []
+        if nonzero:
+            reasons.append(f"non-zero pricing {nonzero}")
+        if "text" not in inputs:
+            reasons.append("no text input")
+        top = entry.get("top_provider") or {}
+        rows.append({
+            "label": c.label, "model_id": fid, "paid_model_id": c.model_id, "listed": True, "usable": not reasons,
+            "reason": "; ".join(reasons) or "ok", "pricing": pricing, "input_modalities": inputs,
+            "output_modalities": arch.get("output_modalities") or [], "context_length": entry.get("context_length"),
+            "max_completion_tokens": top.get("max_completion_tokens"), "supported_parameters": params,
+            "supports_response_format": "response_format" in params, "supports_structured_outputs": "structured_outputs" in params,
+            "supports_seed": "seed" in params, "supports_reasoning": "reasoning" in params or "include_reasoning" in params,
+        })
+    return rows
+
+
+def _as_float(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def estimate_cost_usd(model_id: str, input_tokens: int, output_tokens: int) -> float:
     c = CANDIDATES_BY_ID[model_id]
     return input_tokens / 1e6 * c.usd_per_m_input + output_tokens / 1e6 * c.usd_per_m_output

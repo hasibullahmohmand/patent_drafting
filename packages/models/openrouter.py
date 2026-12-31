@@ -43,6 +43,8 @@ from models.base import EXTERNALLY_ALLOWED, ExternalCallBlocked, ModelMismatchEr
 from models.env import DEFAULT_ENV_FILE, get_secret
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+CATALOG_URL = "https://openrouter.ai/api/v1/models"
+KEY_STATUS_URL = "https://openrouter.ai/api/v1/key"
 KILL_SWITCH_ENV = "ARIES_ALLOW_EXTERNAL_CALLS"
 API_KEY_NAME = "OPENROUTER_API_KEY"
 Transport = Callable[[str, dict, dict, float], dict]
@@ -86,6 +88,36 @@ def _content_parts(message: BaseMessage, allow_images: bool) -> Any:
     return parts
 
 
+def _urllib_get(url: str, headers: dict, timeout: float) -> dict:
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"openrouter_http_{error.code}: {body}") from None
+
+
+def fetch_catalog(*, timeout: float = 60.0, getter=None) -> dict:
+    """Public model catalog (no credentials, no project data sent)."""
+    return (getter or _urllib_get)(CATALOG_URL, {"Accept": "application/json"}, timeout)
+
+
+# Fields of /api/v1/key that are safe to store. ``label`` is excluded: it can contain a masked key.
+KEY_STATUS_FIELDS = ("limit", "limit_remaining", "limit_reset", "usage", "usage_daily", "usage_weekly", "usage_monthly",
+                     "is_free_tier", "is_provisioning_key", "rate_limit", "include_byok_in_limit")
+
+
+def fetch_key_status(*, env_file: Path = DEFAULT_ENV_FILE, timeout: float = 30.0, getter=None) -> dict:
+    """Account limits and usage for the configured key; the key itself is never returned or logged."""
+    api_key = get_secret(API_KEY_NAME, env_file)
+    if not api_key:
+        raise ExternalCallBlocked(f"{API_KEY_NAME} not found in {env_file.name} or the environment")
+    data = (getter or _urllib_get)(KEY_STATUS_URL, {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}, timeout)
+    body = data.get("data", data)
+    return {k: body[k] for k in KEY_STATUS_FIELDS if k in body}
+
+
 _ROLES = {"system": "system", "human": "user", "ai": "assistant"}
 
 
@@ -100,6 +132,7 @@ class OpenRouterChatModel(BaseChatModel):
     accepts_images: bool = False
     timeout_seconds: float = 120.0
     allow_network: bool | None = None  # None -> read the kill-switch environment variable
+    require_parameters: bool = True  # route only to endpoints that honour every sent parameter
     env_file: Path = DEFAULT_ENV_FILE
     transport: Transport | None = None
 
@@ -126,7 +159,7 @@ class OpenRouterChatModel(BaseChatModel):
             "messages": [{"role": _ROLES.get(m.type, "user"), "content": _content_parts(m, self.accepts_images)} for m in messages],
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
-            "provider": {"allow_fallbacks": False, "require_parameters": True},
+            "provider": {"allow_fallbacks": False, "require_parameters": self.require_parameters},
             "usage": {"include": True},
         }
         if self.seed is not None:
@@ -174,6 +207,7 @@ class OpenRouterChatModel(BaseChatModel):
             response_metadata={
                 "model_name": returned, "provider": data.get("provider"), "generation_id": data.get("id"),
                 "finish_reason": choice.get("finish_reason"), "cost_usd": usage.get("cost"), "latency_s": round(latency, 3),
+                "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
             },
         )
         return ChatResult(generations=[ChatGeneration(message=message)],

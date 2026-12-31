@@ -39,6 +39,7 @@ class ErrorClass(str, Enum):
     VALIDATION_ERROR = "validation_error"  # deterministic validator failed
     RETRIEVAL_ERROR = "retrieval_error"
     TIMEOUT = "timeout"
+    RATE_LIMITED = "rate_limited"
     POLICY_BLOCKED = "policy_blocked"  # external call refused (data class, kill switch, key)
     MODEL_MISMATCH = "model_mismatch"
     LEAKAGE_VIOLATION = "leakage_violation"
@@ -73,6 +74,8 @@ def classify_exception(exc: BaseException) -> ErrorClass:
         return ErrorClass.PARSE_ERROR
     if name in ("ValidationFailed",):
         return ErrorClass.VALIDATION_ERROR
+    if "http_429" in text or "rate-limited" in text or "rate limited" in text:
+        return ErrorClass.RATE_LIMITED
     if "timeout" in name.lower() or "timed out" in text:
         return ErrorClass.TIMEOUT
     if "openrouter" in text or name in ("HTTPError", "URLError", "ConnectionError"):

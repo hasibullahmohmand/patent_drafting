@@ -11,10 +11,10 @@ from evaluation.tracing import TraceRecorder
 from evaluation.tracing.guard import HostedTracingEnabled, ensure_no_hosted_tracing
 from evaluation.tracing.records import ErrorClass, classify_exception
 from models.base import ExternalCallBlocked, ModelMismatchError, ModelSpec
-from models.catalog import CANDIDATES, estimate_cost_usd
+from models.catalog import CANDIDATES, estimate_cost_usd, free_variant_id, verify_free_variants
 from models.env import get_secret, read_env_file
 from models.factory import build_chat_model
-from models.openrouter import OpenRouterChatModel, validate_model_id
+from models.openrouter import OpenRouterChatModel, fetch_key_status, validate_model_id
 
 FAKE_KEY = "sk-test-not-a-real-key-123"
 
@@ -114,3 +114,36 @@ def test_hosted_tracing_guard():
 def test_error_classification():
     assert classify_exception(ExternalCallBlocked("x")) == ErrorClass.POLICY_BLOCKED
     assert classify_exception(ModelMismatchError("x")) == ErrorClass.MODEL_MISMATCH
+
+
+def test_key_status_drops_label_and_key(env_file):
+    seen = {}
+
+    def getter(url, headers, timeout):
+        seen["auth"] = headers["Authorization"]
+        return {"data": {"label": "sk-or-v1-abc...xyz", "limit": 5, "usage": 0, "is_free_tier": False}}
+    status = fetch_key_status(env_file=env_file, getter=getter)
+    assert status == {"limit": 5, "usage": 0, "is_free_tier": False}
+    assert seen["auth"].endswith(FAKE_KEY) and FAKE_KEY not in json.dumps(status)
+
+
+def test_free_variants_require_zero_price_and_never_substitute():
+    entry = {"pricing": {"prompt": "0", "completion": "0"}, "architecture": {"input_modalities": ["text"]}, "supported_parameters": ["seed"]}
+    catalog = {free_variant_id(c.model_id): dict(entry) for c in CANDIDATES}
+    catalog[free_variant_id(CANDIDATES[1].model_id)] = {**entry, "pricing": {"prompt": "0", "completion": "0.000001"}}
+    del catalog[free_variant_id(CANDIDATES[2].model_id)]
+    rows = {r["paid_model_id"]: r for r in verify_free_variants(catalog)}
+    assert rows[CANDIDATES[0].model_id]["usable"] and rows[CANDIDATES[0].model_id]["model_id"].endswith(":free")
+    assert not rows[CANDIDATES[1].model_id]["usable"] and "non-zero" in rows[CANDIDATES[1].model_id]["reason"]
+    assert not rows[CANDIDATES[2].model_id]["usable"] and not rows[CANDIDATES[2].model_id]["listed"]
+    assert all(r["model_id"].endswith(":free") for r in rows.values())
+
+
+def test_require_parameters_is_sent(env_file):
+    sink = []
+    _model(env_file, transport=_transport(sink=sink), model_id="google/gemma-4-31b-it:free").invoke([HumanMessage("x")], data_classification="synthetic")
+    assert sink[0]["payload"]["provider"]["require_parameters"] is True and sink[0]["payload"]["model"].endswith(":free")
+
+
+def test_rate_limit_classified():
+    assert classify_exception(RuntimeError('openrouter_http_429: {"error": "temporarily rate-limited upstream"}')) == ErrorClass.RATE_LIMITED
