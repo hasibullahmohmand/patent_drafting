@@ -2,7 +2,8 @@
 
 Helps a patent engineer to turn the description of an invention into claims and a first
 specification. The program proposes, the expert decides: nothing written by a model reaches
-the claims without approval. Models run on this computer (Ollama).
+the claims without approval. Models run on this computer (Ollama); a cloud model is used only for
+projects for which the expert has allowed it.
 
 ```
 text -> parts -> EXPERT -> definitions -> EXPERT -> claim plan -> EXPERT -> claims -> EXPERT -> specification -> Word
@@ -56,8 +57,9 @@ service when the window is closed. `start.ps1` is for development: changes in th
 - **Invented sentences are removed.** A sentence of the specification whose words are mostly not in the
   text of the inventor is taken out and shown to the expert.
 - **Old numerals and features never move into a new claim.** Similar records are only examples of style.
-- **Confidential text stays here.** The API refuses cloud models; identity numbers, e-mail addresses,
-  phone numbers and IBANs are removed before saving.
+- **Confidential text stays here.** The local model is the default. The cloud model is used only if the
+  expert ticks the box of the project. Identity numbers, e-mail addresses, phone numbers and IBANs are
+  removed before saving.
 - **Approved definitions are private to a project** until the expert adds them to the corporate memory.
 
 ## Tests
