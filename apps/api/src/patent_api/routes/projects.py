@@ -1,15 +1,18 @@
 """HTTP endpoints of the drafting flow."""
 
+import io
 from base64 import b64encode
 from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile
+from PIL import Image
 from pydantic import BaseModel, Field, StringConstraints
 
 from packages.agents.claims import Style
 from packages.agents.figure_labels import label_meanings, read_labels, with_meanings
+from packages.agents.figure_split import can_be_divided
 from packages.agents.figure_reader import read_figure
 from packages.agents.line_drawing import is_line_drawing, to_line_drawing
 from packages.agents.paraphrase import rewrite_definition
@@ -24,7 +27,7 @@ from patent_api.services.documents import hide_private_data, read_document, scan
 from patent_api.services.document_pictures import pictures
 from patent_api.services.drafting import CloudMissing, explain
 from patent_api.services.export import question_file, read_answers, word_file
-from patent_api.services.figures import add_figure_list, as_shown, clean_image
+from patent_api.services.figures import add_figure_list, as_shown, clean_image, divided
 
 router = APIRouter(prefix="/api/projects")
 MAX_FILE = 30 * 1024 * 1024
@@ -72,8 +75,17 @@ class Definition(BaseModel):
     source_ids: list[str] = Field(default_factory=list, max_length=20)
 
 
+class GeneralName(BaseModel):
+    """A common name in claim 1 for parts that replace each other."""
+
+    name: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=2000)
+    members: list[str] = Field(min_length=2, max_length=50)
+
+
 class Plan(BaseModel):
-    independent: list[str] = Field(min_length=1)
+    independent: list[str] = []  # can be empty if the common name is the only part
+    general: GeneralName | None = None
     new: list[str] = []
     style: Style = "characterized"
     decision_reason: str = Field(default="", max_length=2000)
@@ -421,13 +433,20 @@ def prepare_figures(request: Request, project_id: UUID) -> list[dict]:
     if not state.get("references"):
         raise HTTPException(409, "Numaralar istemlerden gelir. Önce istemleri onaylayın.")
     figures = projects.figures(str(project_id))
-    originals = {f["id"]: projects.original_picture(str(project_id), f["id"]) for f in figures}
+    # What was decided for a label stays, so the expert does not have to correct it again.
+    decided = {}
+    for label in sorted((label for f in figures for label in f["labels"] or []), key=lambda label: bool(label["name"] or label["keep"])):
+        if label["keep"] or not label["name"] or label["name"] in state["references"].values():
+            decided[label["text"]] = label
+    figures = [f for f in figures if f["part_of"] is None]  # a divided picture is read again as a whole
+    originals = {f["id"]: projects.whole_picture(str(project_id), f["id"]) for f in figures}
     try:
         labels = {f["id"]: read_labels(originals[f["id"]]) for f in figures}
-        texts = sorted({label["text"] for found in labels.values() for label in found if not label["text_new"]})
+        texts = sorted({label["text"] for found in labels.values() for label in found if not label["text_new"] and label["text"] not in decided})
         parts = {e["name"]: e["function"] for e in state["elements"] if e["name"] in state["references"].values()}
         shown = [(f["number"], f["caption"], originals[f["id"]]) for f in figures if labels[f["id"]]]
         meanings = label_meanings(llm_of(request, project), shown, texts, parts) if texts else {}
+        meanings |= {text: label["name"] for text, label in decided.items()}
     except HTTPException:
         raise
     except ImportError as error:
@@ -435,8 +454,12 @@ def prepare_figures(request: Request, project_id: UUID) -> list[dict]:
     except Exception as error:
         raise HTTPException(503, explain(error)) from error
     for figure in figures:
-        projects.set_labels(str(project_id), figure["id"], with_meanings(labels[figure["id"]], meanings))
-        if not figure["is_line"] and figure["detail"] == 0:
+        found = [{**label, "keep": bool(decided.get(label["text"], {}).get("keep"))} for label in with_meanings(labels[figure["id"]], meanings)]
+        if can_be_divided(Image.open(io.BytesIO(originals[figure["id"]]))):
+            projects.divide_figure(str(project_id), figure["id"], originals[figure["id"]], divided(originals[figure["id"]], found, figure["caption"]))
+            continue
+        projects.set_labels(str(project_id), figure["id"], found)
+        if figure["detail"] == 0:
             projects.set_line_drawing(str(project_id), figure["id"], to_line_drawing(originals[figure["id"]]), 2)
     return projects.figures(str(project_id))
 

@@ -6,7 +6,8 @@ import docx
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Cm, Pt, RGBColor
 
-from patent_api.services.figures import add_figure_list, as_shown, with_numerals
+from packages.agents.claims import TITLE_NUMERAL, mentioned
+from patent_api.services.figures import add_figure_list, as_shown, patent_caption, with_numerals
 
 
 def add_text(document, text: str) -> None:
@@ -46,7 +47,29 @@ def read_answers(content: bytes, questions: list[dict]) -> list[dict]:
     return [{**item, "answer": written.get(item["question"], "")} for item in questions]
 
 
+def abstract(state: dict) -> list[str]:
+    """Put together from the approved text only, so that it cannot say anything new."""
+    if not state.get("specification") or not state.get("claims"):
+        return []
+    parts = {s["title"]: s["paragraphs"] for s in state["specification"]}
+    names = mentioned(state["claims"][0]["text"], [name for number, name in state["references"].items() if number != TITLE_NUMERAL])
+    numerals = {name: number for number, name in state["references"].items()}
+    listed = [f"{name} ({numerals[name]})" for name in names]
+    contents = " ve ".join([", ".join(listed[:-1]), listed[-1]] if len(listed) > 1 else listed)
+    field = [p.replace(" ile ilgilidir", f" ({TITLE_NUMERAL}) ile ilgilidir") for p in parts.get("TEKNİK ALAN", [])[:1]]
+    purpose = parts.get("BULUŞUN KISA AÇIKLAMASI", [])[:1]
+    return [" ".join([*field, *purpose, *([f"Buluş; {contents} içermektedir."] if contents else [])])]
+
+
+def figure_key(figure: dict, references: dict[str, str]) -> str:
+    """'(2) gövde, (3) mil': what the numerals in one drawing mean."""
+    shown = {label["name"] for label in figure.get("labels") or [] if not label.get("keep")}
+    shown |= {mark["name"] for mark in figure["marks"] if not mark.get("suggested")}
+    return ", ".join(f"({number}) {name}" for number, name in references.items() if name in shown)
+
+
 def word_file(title: str, state: dict, figures: list[dict]) -> bytes:
+    state = add_figure_list(state, figures)  # the drawings can change after the approval
     document = docx.Document()
     normal = document.styles["Normal"]
     normal.font.name, normal.font.size = "Times New Roman", Pt(12)
@@ -60,7 +83,7 @@ def word_file(title: str, state: dict, figures: list[dict]) -> bytes:
         paragraph.add_run(text).bold = True
 
     document.sections[0].header.paragraphs[0].text = (
-        "UZMAN ONAYLI TASLAK" if state.get("specification_approved")
+        "TASLAK – patent uzmanı incelemelidir" if state.get("specification_approved")
         else "TASLAK – denetim ve uzman onayı tamamlanmadı")
     if state.get("specification"):
         heading("TARİFNAME")
@@ -73,16 +96,31 @@ def word_file(title: str, state: dict, figures: list[dict]) -> bytes:
     heading("İSTEMLER")
     for claim in state.get("claims", []):
         add_text(document, f"{claim['number']}. {claim['text']}")
+    if summary := abstract(state):
+        document.add_page_break()
+        heading("ÖZET")
+        heading(title.replace("i", "İ").upper())
+        for text in summary:
+            add_text(document, text)
     for figure in figures:
         document.add_page_break()
         paragraph = document.add_paragraph()
         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
         picture = with_numerals(as_shown(bytes(figure["image"]), figure.get("labels"), state.get("references", {})), figure["marks"], state.get("references", {}))
         shape = paragraph.add_run().add_picture(io.BytesIO(picture), width=Cm(16))
-        if shape.height > Cm(21):  # a tall drawing must fit on the page with its number
-            shape.width, shape.height = int(shape.width * Cm(21) / shape.height), Cm(21)
-        label = document.add_paragraph(f"Şekil {figure['number']}")
+        if shape.height > Cm(19):  # a tall drawing must fit on the page with its caption
+            shape.width, shape.height = int(shape.width * Cm(19) / shape.height), Cm(19)
+        paragraph.paragraph_format.keep_with_next = True
+        label = document.add_paragraph()
         label.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        label.add_run(f"Şekil {figure['number']}").bold = True
+        if caption := patent_caption(figure["caption"], state.get("elements", [])):
+            label.add_run(f": {caption}")
+        if key := figure_key(figure, state.get("references", {})):
+            label.paragraph_format.keep_with_next = True
+            meaning = document.add_paragraph()
+            meaning.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            meaning.add_run(key).font.size = Pt(10)
     if state.get("problems"):
         document.add_page_break()
         heading("KONTROL NOTLARI (başvurudan önce silin)")

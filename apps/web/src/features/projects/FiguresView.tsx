@@ -91,7 +91,7 @@ export function FiguresView({ id, figures, state, usesCloud, onChange }: Props) 
             {preparing ? "Çizimler hazırlanıyor…" : unread ? "Çizimleri hazırla" : "Baştan hazırla"}
           </button>
           <span className={unread ? "warning" : "small muted"}>
-            {unread ? "Resimlerde raporun eski numaraları var ve istemlerdekilerle uyuşmuyor." : "Yeni numaralar resimlere yazıldı."} Bu düğme resimleri siyah-beyaz yapar, eski yazıları siler ve yerlerine istemlerdeki numaraları yazar.
+            {unread ? "Resimlerde raporun eski numaraları var ve istemlerdekilerle uyuşmuyor." : "Yeni numaralar resimlere yazıldı."} Bu düğme resimleri siyah-beyaz yapar, içindeki ayrı çizimleri ayrı şekillere böler ve eski yazıların yerine istemlerdeki numaraları yazar. Şekil adlarını sonra kontrol edin.
           </span>
         </div>
       )}

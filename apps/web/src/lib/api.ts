@@ -1,6 +1,6 @@
 import type {
   Suggestion,
-  Claim, ClaimStyle, Definition, EvidenceNote, Figure, History, InventorAnswer, MemoryItem, Metrics, Part, Plan, Project, ProjectSummary, ReadFile, ReviewResolution, Section, Step, SystemStatus, TermStatus,
+  Claim, ClaimStyle, Definition, EvidenceNote, Figure, GeneralName, History, InventorAnswer, MemoryItem, Metrics, Part, Plan, Project, ProjectSummary, ReadFile, ReviewResolution, Section, Step, SystemStatus, TermStatus,
 } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -34,7 +34,7 @@ export type Answer =
   | { step: "questions"; answer: InventorAnswer[] }
   | { step: "patents"; answer: { chosen: string[]; itself: string[] } }
   | { step: "definitions"; answer: Definition[] }
-  | { step: "plan"; answer: Plan & { style: ClaimStyle; decision_reason?: string } }
+  | { step: "plan"; answer: Plan & { style: ClaimStyle; decision_reason?: string; general?: GeneralName | null } }
   | { step: "claims"; answer: Claim[]; resolutions?: ReviewResolution[]; evidence?: EvidenceNote[] }
   | { step: "specification"; answer: Section[]; resolutions?: ReviewResolution[]; evidence?: EvidenceNote[] };
 

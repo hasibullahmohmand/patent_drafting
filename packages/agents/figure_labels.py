@@ -17,6 +17,7 @@ from PIL import Image, ImageDraw, ImageFont
 from pydantic import Field
 
 from packages.agents.figure_reader import as_message
+from packages.agents.figure_split import curve
 from packages.agents.line_drawing import is_line_drawing
 from packages.domain.schemas import Schema
 from packages.rag.corporate_search import normalize
@@ -143,19 +144,23 @@ def with_labels(image: bytes, labels: list[dict], references: dict[str, str]) ->
     draw = ImageDraw.Draw(page)
     pixels = np.asarray(page)
     for label in labels:
-        if label.get("keep"):
+        if label.get("keep") and not label.get("painted"):
             continue
-        for x0, y0, x1, y1 in label["boxes"]:
+        for x0, y0, x1, y1 in [] if label.get("painted") else label["boxes"]:  # painted: already removed, see figure_split
             space = max(2, round((y1 - y0) * page.height * 0.12))
             left, top = max(0, round(x0 * page.width) - space), max(0, round(y0 * page.height) - space)
             right, bottom = min(page.width - 1, round(x1 * page.width) + space), min(page.height - 1, round(y1 * page.height) + space)
             edge = np.concatenate([pixels[top, left:right + 1], pixels[bottom, left:right + 1], pixels[top:bottom + 1, left], pixels[top:bottom + 1, right]])
             draw.rectangle((left, top, right, bottom), fill=tuple(int(v) for v in np.median(edge, axis=0)))
-        text = numbers.get(label.get("name", ""), "") or label.get("text_new", "")
+        text = label["text"] if label.get("keep") else numbers.get(label.get("name", ""), "") or label.get("text_new", "")
         if text:
             x0, y0, x1, y1 = label["boxes"][0]
             size = max(12, round(max(page.size) / 45), round((y1 - y0) * page.height))
-            draw.text(((x0 + x1) / 2 * page.width, (y0 + y1) / 2 * page.height), text, fill="black",
+            x, y = label.get("at") or ((x0 + x1) / 2, (y0 + y1) / 2)
+            if tip := label.get("tip"):
+                line = curve((tip[0] * page.width, tip[1] * page.height), (x * page.width, y * page.height))
+                draw.line(line[:36], fill="black", width=max(1, round(max(page.size) / 700)))
+            draw.text((x * page.width, y * page.height), text, fill="black",
                       font=ImageFont.load_default(min(size, round(max(page.size) / 28))), anchor="mm")
     output = io.BytesIO()
     page.save(output, "PNG")

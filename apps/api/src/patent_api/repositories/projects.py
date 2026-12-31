@@ -92,8 +92,8 @@ class ProjectRepository:
         self._all("INSERT INTO figures (project_id, image, is_line) VALUES (%s, %s, %s)", project_id, image, is_line)
 
     def figures(self, project_id: str, with_image: bool = False) -> list[dict]:
-        columns = "id, caption, marks, detail, is_line, labels" + (", image" if with_image else "")
-        rows = self._all(f"SELECT {columns} FROM figures WHERE project_id = %s ORDER BY id", project_id)
+        columns = "id, caption, marks, detail, is_line, labels, part_of" + (", image" if with_image else "")
+        rows = self._all(f"SELECT {columns} FROM figures WHERE project_id = %s ORDER BY coalesce(part_of, id), id", project_id)
         return [{**row, "number": number} for number, row in enumerate(rows, start=1)]
 
     def figure_image(self, project_id: str, figure_id: int) -> bytes | None:
@@ -109,6 +109,21 @@ class ProjectRepository:
         self._all("""UPDATE figures SET original = coalesce(original, image), image = %s, detail = %s
                      WHERE project_id = %s AND id = %s""", image, detail, project_id, figure_id)
 
+    def whole_picture(self, project_id: str, figure_id: int) -> bytes:
+        """The picture as it was in the report, also if it was divided."""
+        row = self._one("SELECT coalesce(whole, original, image) AS image FROM figures WHERE project_id = %s AND id = %s", project_id, figure_id)
+        return bytes(row["image"])
+
+    def divide_figure(self, project_id: str, figure_id: int, whole: bytes, drawings: list[tuple[bytes, list[dict], str]]) -> None:
+        """(image, labels, caption) of every drawing in one picture. The first takes the place of the picture."""
+        self._all("DELETE FROM figures WHERE project_id = %s AND part_of = %s", project_id, figure_id)
+        image, labels, caption = drawings[0]
+        self._all("""UPDATE figures SET whole = %s, image = %s, original = NULL, detail = 0, is_line = true, labels = %s, caption = %s, marks = '[]'
+                     WHERE project_id = %s AND id = %s""", whole, image, Jsonb(labels), caption, project_id, figure_id)
+        for image, labels, caption in drawings[1:]:
+            self._all("INSERT INTO figures (project_id, image, is_line, labels, caption, part_of) VALUES (%s, %s, true, %s, %s, %s)",
+                      project_id, image, Jsonb(labels), caption, figure_id)
+
     def set_labels(self, project_id: str, figure_id: int, labels: list[dict]) -> None:
         self._all("UPDATE figures SET labels = %s WHERE project_id = %s AND id = %s", Jsonb(labels), project_id, figure_id)
 
@@ -117,6 +132,10 @@ class ProjectRepository:
                          caption, Jsonb(marks), project_id, figure_id) is not None
 
     def delete_figure(self, project_id: str, figure_id: int) -> None:
+        heir = self._one("SELECT id FROM figures WHERE project_id = %s AND part_of = %s ORDER BY id LIMIT 1", project_id, figure_id)
+        if heir:  # the other drawings of the picture stay together and keep it
+            self._all("UPDATE figures SET whole = (SELECT whole FROM figures WHERE id = %s) WHERE id = %s", figure_id, heir["id"])
+            self._all("UPDATE figures SET part_of = nullif(%s, id) WHERE project_id = %s AND part_of = %s", heir["id"], project_id, figure_id)
         self._all("DELETE FROM figures WHERE project_id = %s AND id = %s", project_id, figure_id)
 
     def history(self, project_id: str) -> dict:

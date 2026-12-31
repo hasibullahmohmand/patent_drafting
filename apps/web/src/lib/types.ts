@@ -94,6 +94,13 @@ export interface Definition {
 
 export type ClaimStyle = "characterized" | "two_part";
 
+/** A common name in claim 1 for parts that replace each other. */
+export interface GeneralName {
+  name: string;
+  text: string;
+  members: string[];
+}
+
 export interface Plan {
   independent: string[];
   new: string[];
@@ -162,6 +169,8 @@ export interface DraftState {
   report?: ReportElement[];
   report_unclear?: number[];
   report_review_note?: string;
+  general_proposal?: Partial<GeneralName>;
+  general?: Partial<GeneralName>;
   plan_warnings?: string[];
   plan_decision_reason?: string;
   questions?: Question[];

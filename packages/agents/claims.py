@@ -199,7 +199,7 @@ def according_to_claim(number: int) -> str:
 
 
 def with_partner(items: list[ApprovedDefinition], names: list[str]) -> list[list[ApprovedDefinition]]:
-    """Two parts that describe each other ('kanatçık' on a 'halka', 'halka' with the 'kanatçık') share one claim.
+    """Two parts that describe each other ('mandal' on a 'pim', 'pim' with the 'mandal') share one claim.
 
     In two claims the first one would use a part that is not introduced yet.
     """
@@ -215,9 +215,16 @@ def with_partner(items: list[ApprovedDefinition], names: list[str]) -> list[list
 
 
 def write_claims(
-    title: str, definitions: list[ApprovedDefinition], plan: ClaimPlan, style: Style = "characterized"
+    title: str, definitions: list[ApprovedDefinition], plan: ClaimPlan, style: Style = "characterized",
+    general: dict | None = None,
 ) -> ClaimSet:
-    """Put the claim set together. Every approved definition is used exactly once."""
+    """Put the claim set together. Every approved definition is used exactly once.
+
+    `general` is a common name in claim 1 for parts that replace each other; each of them gets its own claim:
+    '… en az bir kanca (7) şeklinde olan tutma elemanı (6) ile karakterize edilen İstem 1'deki gibi …'.
+    """
+    if general:
+        definitions = [ApprovedDefinition(general["name"], general["text"]), *definitions]
     if not definitions:
         raise ValueError("There is no approved definition.")
     names = list(dict.fromkeys(d.name for d in definitions))
@@ -226,7 +233,10 @@ def write_claims(
     later: list[ApprovedDefinition] = []
     for item in definitions:  # only the first definition of an essential part goes to claim 1
         essential = item.name in plan.independent and all(d.name != item.name for d in first)
-        (first if essential else later).append(ApprovedDefinition(item.name, clean(item.text)))
+        text, seen = clean(item.text), any(d.name == item.name for d in later)
+        if general and item.name in general["members"] and not essential and not seen:
+            text = f"{text} şeklinde olan {general['name']}"
+        (first if essential else later).append(ApprovedDefinition(item.name, text))
     if not first:
         raise ValueError("The independent claim has no part.")
 

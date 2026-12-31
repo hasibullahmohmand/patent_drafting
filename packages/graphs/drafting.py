@@ -21,10 +21,11 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from packages.agents.claims import ApprovedDefinition, ClaimPlan, add_used_parts, suggest_plan, write_claims
+from packages.agents.claims import ApprovedDefinition, ClaimPlan, add_used_parts, mentioned, suggest_plan, write_claims
 from packages.agents.critic import check_one_sentence, check_references, check_support
 from packages.agents.duplicates import join_duplicates
 from packages.agents.element_definitions import new_words, suggest_definitions
+from packages.agents.general_term import checked_general_term, suggest_general_term
 from packages.agents.invention_analysis import (
     analyze_invention, describe_part, is_the_invention, mentions, merge_names, possible_names, read_sentences,
     same_name, split_sentences,
@@ -99,6 +100,8 @@ class DraftState(TypedDict, total=False):
     suggestions: list[dict]  # one per element: name, element, options, records, problems
     definitions: list[dict]  # ApprovedDefinition, chosen by the expert
     plan: dict  # ClaimPlan
+    general_proposal: dict  # a common name for parts that replace each other: name, text, members
+    general: dict  # the same, if the expert uses it in claim 1
     plan_warnings: list[str]
     plan_decision_reason: str
     style: str  # form of the claims, see packages.agents.claims
@@ -208,6 +211,11 @@ def formal_problems(claims: list[Claim], references: dict[str, str]) -> list[str
 def validate_plan_answer(answer: dict, state: dict) -> None:
     names = {d["name"] for d in state.get("definitions", [])}
     independent, new = set(answer.get("independent", [])), set(answer.get("new", []))
+    if general := checked_general_term(answer.get("general"), sorted(names)):
+        if independent & set(general["members"]):
+            raise ValueError("Ortak adın kapsadığı unsurlar bağımlı istemde olmalı.")
+        new |= set(general["members"])  # the common name is defended because of these parts
+        independent |= new
     if not new or not new <= independent or not independent <= names:
         raise ValueError("Bağımsız istemde yalnızca onaylı unsurları seçin ve savunulacak en az bir unsuru uzman olarak belirleyin.")
     if state.get("report"):
@@ -215,6 +223,8 @@ def validate_plan_answer(answer: dict, state: dict) -> None:
         parts = {e["name"]: e for e in state.get("elements", [])}
         overrides = [n for n in new if not any(  # a part can also be named in other, known features
             number in features and feature_role(features[number]) == "new" for number in parts.get(n, {}).get("report_numbers", []))]
+        if general and any(n not in overrides for n in general["members"]):
+            overrides = [n for n in overrides if n not in general["members"]]
         if overrides and len(answer.get("decision_reason", "").strip()) < 10:
             raise ValueError("Rapordan farklı veya raporda eşlenmemiş savunma tercihinizin gerekçesini yazın.")
 
@@ -428,18 +438,34 @@ def build_drafting_graph(llm: BaseChatModel, search: Search, checkpointer=None, 
         expanded = add_used_parts(plan, [ApprovedDefinition(**d) for d in state["definitions"]])
         for name in set(expanded.independent) - set(plan.independent):
             warnings.append(f"'{name}' başka bir tanımda kullanıldığı için bağımsız isteme önerildi; rapordaki rolünü kontrol edin.")
-        return {"plan": expanded.model_dump(), "plan_warnings": warnings, "plan_decision_reason": ""}
+        functions = {e["name"]: e.get("function", "") for e in state["elements"] if e["name"] in names}
+        general = suggest_general_term(llm, state["text"], functions) if large_model else {}
+        if not set(general.get("members", [])) & set(expanded.new):
+            general = {}  # none of them is defended in claim 1
+        if general:  # 'pim, üzerine mandal takılan' belongs to the claim of the 'mandal'
+            text = {d["name"]: d["text"] for d in reversed(state["definitions"])}
+            stay = [n for n in expanded.independent if n not in general["members"]]
+            used = {n for name in stay for n in mentioned(text[name], names) if n != name} | set(mentioned(general["text"], names))
+            moved = [n for n in stay if n not in used and mentioned(text[n], general["members"])]
+            if len(moved) < len(stay):
+                expanded = ClaimPlan(independent=[n for n in expanded.independent if n not in moved], new=[n for n in expanded.new if n not in moved])
+        return {"plan": expanded.model_dump(), "plan_warnings": warnings, "plan_decision_reason": "",
+                "general_proposal": general, "general": {}}
 
     def approve_plan(state: DraftState) -> DraftState:
-        answer = dict(interrupt({"step": "plan", "plan": state["plan"], "warnings": state.get("plan_warnings", [])}))
+        answer = dict(interrupt({"step": "plan", "plan": state["plan"], "warnings": state.get("plan_warnings", []),
+                                 "general": state.get("general_proposal", {})}))
         validate_plan_answer(answer, state)
         style = answer.pop("style", state.get("style", "characterized"))
         reason = answer.pop("decision_reason", "")
-        return {"plan": ClaimPlan(**answer).model_dump(), "style": style, "plan_decision_reason": reason}
+        general = checked_general_term(answer.pop("general", None), [d["name"] for d in state["definitions"]])
+        if general:
+            answer = {part: [*answer.get(part, []), general["name"]] for part in ("independent", "new")}
+        return {"general": general, "plan": ClaimPlan(**answer).model_dump(), "style": style, "plan_decision_reason": reason}
 
     def write_and_check(state: DraftState) -> DraftState:
         definitions = [ApprovedDefinition(**d) for d in state["definitions"]]
-        result = write_claims(state["title"], definitions, ClaimPlan(**state["plan"]), state["style"])
+        result = write_claims(state["title"], definitions, ClaimPlan(**state["plan"]), state["style"], state.get("general"))
         claims = [c.model_dump() for c in result.claims]
         updated = {**state, "claims": claims, "references": result.references}
         review = claim_review(llm, updated, claims)
@@ -527,4 +553,7 @@ def waiting_for(result: dict) -> dict | None:
 
 def reopen(graph, config: dict, step: str) -> None:
     """Go back to an EXPERT step. Later results are made again after the new answer."""
-    graph.update_state(config, {"specification_approved": False}, as_node=BEFORE[step])
+    before = BEFORE[step]
+    if step == "plan" and "general_proposal" not in graph.get_state(config).values:
+        before = "approve_definitions"  # a project of an older version: propose the plan again, now with a common name
+    graph.update_state(config, {"specification_approved": False}, as_node=before)

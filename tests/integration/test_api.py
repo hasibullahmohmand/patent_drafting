@@ -291,7 +291,7 @@ def test_drawing_gets_the_numerals_of_the_claims(client):
     sections = client.get(f"/api/projects/{project['id']}").json()["state"]["specification"]
     assert ["Şekil 1: Kanadın görünümü"] in [section["paragraphs"] for section in sections]
     document = docx.Document(io.BytesIO(client.get(f"/api/projects/{project['id']}/word").content))
-    assert len(document.inline_shapes) == 1 and any(p.text == "Şekil 1" for p in document.paragraphs)
+    assert len(document.inline_shapes) == 1 and any(p.text.startswith("Şekil 1") for p in document.paragraphs)
 
     assert client.get(f"{base}/{figure['id']}").headers["content-type"] == "image/png"
     assert client.post(base, files={"file": ("a.png", b"not a picture")}).status_code == 422
@@ -551,3 +551,27 @@ def test_new_name_of_a_part_is_found_in_the_text(client):
     parts = [{**p, "name": "mafsal", "text_name": "menteşe"} if p["name"] == "menteşe" else p for p in parts]
     state = answer(client, project_id, "parts", parts)["state"]
     assert any(e["name"] == "mafsal" and "mafsal (menteşe)" in e["evidence"] for e in state["elements"])
+
+
+def test_a_picture_with_two_drawings_becomes_two_figures(client, monkeypatch):
+    from patent_api.routes import projects as route
+    from tests.unit.test_figure_split import LABELS, two_drawings
+
+    project = complete(client)
+    base = f"/api/projects/{project['id']}/figures"
+    monkeypatch.setattr(route, "read_labels", lambda image: [dict(label, name="") for label in LABELS])
+    monkeypatch.setattr(route, "label_meanings", lambda *args: {"5": "gövde", "PLATE": "kanat"})
+    picture = io.BytesIO()
+    two_drawings().save(picture, "PNG")
+    client.post(base, files={"file": ("a.png", picture.getvalue())})
+    for _ in range(2):  # a second time starts from the picture of the report and does not divide the parts again
+        figures = client.post(f"{base}/prepare").json()
+        assert [(f["number"], f["caption"], f["part_of"] is None) for f in figures] == [(1, "Gövde görünümü", True), (2, "Kanat görünümü", False)]
+        monkeypatch.setattr(route, "label_meanings", lambda *args: pytest.fail("what was decided is not asked again"))
+    word = docx.Document(io.BytesIO(client.get(f"/api/projects/{project['id']}/word").content))
+    assert len(word.inline_shapes) == 2 and any(p.text == "Şekil 2: Kanat görünümü" for p in word.paragraphs)
+    assert client.get(f"{base}/{figures[1]['id']}").status_code == 200
+    left = client.delete(f"{base}/{figures[0]['id']}").json()
+    assert [f["part_of"] for f in left] == [None]
+    monkeypatch.setattr(route, "label_meanings", lambda llm, pictures, texts, parts: {"5": "gövde"} if texts == ["5"] else pytest.fail(str(texts)))
+    assert len(client.post(f"{base}/prepare").json()) == 2  # the picture of the report was kept

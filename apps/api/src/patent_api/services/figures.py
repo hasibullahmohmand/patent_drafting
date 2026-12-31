@@ -6,7 +6,9 @@ import re
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
 from packages.agents.figure_labels import with_labels
+from packages.agents.figure_split import separate_drawings
 from packages.agents.invention_analysis import mentions
+from packages.agents.line_drawing import is_line_drawing, to_line_drawing
 from packages.agents.specification import FIGURES
 from packages.agents.tidy_parts import capital
 
@@ -46,13 +48,29 @@ def with_numerals(image: bytes, marks: list[dict], references: dict[str, str]) -
     return output.getvalue()
 
 
+def divided(whole: bytes, labels: list[dict], caption: str) -> list[tuple[bytes, list[dict], str]]:
+    """Every drawing of a black and white picture as (image, labels, caption)."""
+    with Image.open(io.BytesIO(whole)) as opened:
+        pieces = separate_drawings(opened.convert("RGB"), labels)
+    result = []
+    for page, own in pieces:
+        output = io.BytesIO()
+        page.save(output, "PNG")
+        if not is_line_drawing(output.getvalue()):  # a grey page or grey surfaces
+            output = io.BytesIO(to_line_drawing(output.getvalue()))
+        names = list(dict.fromkeys(label["name"] for label in own if label["name"]))
+        seen = f"{' ve '.join([', '.join(names[:-1]), names[-1]] if len(names) > 1 else names)} görünümü"
+        result.append((output.getvalue(), own, caption if len(pieces) == 1 or not names else capital(seen)))
+    return result
+
+
 def as_shown(image: bytes, labels: list[dict] | None, references: dict[str, str]) -> bytes:
     """With the numerals of the claims in place of the old ones; without approved claims there are none to write."""
     return with_labels(image, labels or [], references) if references and labels is not None else image
 
 
 def patent_caption(caption: str, elements: list[dict]) -> str:
-    """'Buckets (cepçik, kovalar) görünümü (14)' -> 'Kova görünümü': the approved names, without the numerals of the report."""
+    """'Hooks (kancalar) görünümü (14)' -> 'Kanca görünümü': the approved names, without the numerals of the report."""
     caption = re.sub(r"\s*\(\d+\w?(?:\s*(?:,|ve|veya)\s*\d+\w?)*\)", "", caption)
     names = [e["name"] for e in elements]
     for element in elements:
@@ -61,7 +79,7 @@ def patent_caption(caption: str, elements: list[dict]) -> str:
             continue
 
         def approved(found: re.Match, own: str = element["name"]) -> str:
-            named = [name for name in names if found[1] and mentions(found[1], name)]  # 'blade (kanatçık)' says itself what it is
+            named = [name for name in names if found[1] and mentions(found[1], name)]  # 'hook (kanca)' says itself what it is
             return own if own in named or not named else named[0]
 
         caption = re.sub(rf"\b{re.escape(old)}\w*(?:['’]\w+)?(?:\s*\(([^)]*)\))?", approved, caption, flags=re.IGNORECASE)

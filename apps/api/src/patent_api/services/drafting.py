@@ -11,7 +11,7 @@ from patent_api.repositories.projects import ProjectRepository
 from patent_api.services.figures import add_figure_list, caption_lines
 
 log = logging.getLogger(__name__)
-SECTIONS = ("report", "report_unclear", "report_review_note", "plan_warnings", "plan_decision_reason", "candidates", "dropped", "left_out", "revised_left_out", "elements", "questions", "answers", "revised", "changed",
+SECTIONS = ("report", "report_unclear", "report_review_note", "plan_warnings", "general_proposal", "general", "plan_decision_reason", "candidates", "dropped", "left_out", "revised_left_out", "elements", "questions", "answers", "revised", "changed",
             "patents", "chosen_patents", "suggestions", "definitions", "plan", "style", "claims", "references",
             "problems", "specification", "text", "claims_review", "specification_review", "claim_resolutions",
             "specification_resolutions", "expert_evidence", "claim_traceability", "specification_approved")

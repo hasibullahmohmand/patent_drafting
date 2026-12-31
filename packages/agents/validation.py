@@ -37,6 +37,8 @@ def add_evidence(state: dict, notes: list[dict]) -> list[dict]:
 def source_text(state: dict, *, background: bool = False) -> str:
     notes = [f"[{n['source']}] {n['text']}" for n in state.get("expert_evidence", [])
              if background or n["kind"] == "current_invention"]
+    if general := state.get("general"):  # the expert approved the name, so the critic must not take it for a new part
+        notes.append(f"[Uzman kararı] '{general['name']}', şu unsurların ortak adıdır: {', '.join(general['members'])}.")
     return "\n".join([state["text"], *notes])
 
 

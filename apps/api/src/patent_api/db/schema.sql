@@ -100,6 +100,8 @@ CREATE TABLE IF NOT EXISTS figures (
 ALTER TABLE figures ADD COLUMN IF NOT EXISTS original bytea;                       -- picture of the inventor, if `image` was made from it
 ALTER TABLE figures ADD COLUMN IF NOT EXISTS detail smallint NOT NULL DEFAULT 0;    -- 0: as sent, 1..3: line drawing with this much detail
 ALTER TABLE figures ADD COLUMN IF NOT EXISTS labels jsonb;                         -- old numerals and words in the picture, NULL: not read yet
+ALTER TABLE figures ADD COLUMN IF NOT EXISTS whole bytea;                          -- picture of the report, if it was divided into several figures
+ALTER TABLE figures ADD COLUMN IF NOT EXISTS part_of bigint;                       -- the figure that keeps this picture
 ALTER TABLE figures ADD COLUMN IF NOT EXISTS is_line boolean NOT NULL DEFAULT true; -- false: a colour picture, not allowed in an application
 
 -- Durations for the evaluation. Contains no text of an invention.
