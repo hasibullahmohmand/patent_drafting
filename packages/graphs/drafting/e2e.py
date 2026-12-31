@@ -1,8 +1,12 @@
 """End-to-end drafting workflow (production path) as a LangGraph ``StateGraph``:
 
 invention_analysis -> element_extraction -> contextual_rag -> element_naming -> element_approval (names)
--> definition_alternatives -> definition_selection -> definition_grounding_gate -> claims_generation -> claims_grounding_gate
--> specification_generation -> critic -> [revision] -> finalize
+-> knowledge_research -> definition_alternatives -> definition_selection -> definition_grounding_gate -> claims_generation
+-> claims_grounding_gate -> specification_generation -> critic -> [revision] -> finalize
+
+The grounding gates decide with the semantic verifier (``agents.grounding_verifier``); the lexical stem
+check is kept as a supplementary warning and is the decision only when the verifier call failed
+(labelled ``lexical_fallback``).
 
 Why this module exists
 ----------------------
@@ -27,6 +31,7 @@ import json
 import operator
 import re
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Annotated, Any, TypedDict
@@ -43,6 +48,9 @@ from agents import critic as CR
 from agents import definition_alternatives as DA
 from agents import element_extraction as EX
 from agents import element_naming as NM
+from agents import grounding_verifier as GV
+from agents import knowledge_research as KR
+from agents import visual_evidence as VE
 from agents import specification as SP
 from agents.json_output import ParseError, parse_json_object
 from evaluation.tracing.guard import ensure_no_hosted_tracing
@@ -55,8 +63,10 @@ from rag.retrieval.langchain_retriever import CaseBoundRetriever, KnowledgeBaseI
 # Output budgets include provider reasoning tokens. Set from the first live run (Nemotron 3 Ultra, effort=low, synthetic:P9101:
 # extraction 2,653 / definitions 5,418 for 4 elements / claims 2,433 / specification 1,845 / critic 3,740 output tokens) plus margin,
 # so a normal call does not need the doubled-budget retry.
-DEFAULT_BUDGETS = {"element_naming": 2500, "element_extraction": 4000, "definition_alternatives": 2500, "definition_per_element": 1100,
-                   "claims_generation": 4000, "specification_generation": 5000, "critic": 5500}
+DEFAULT_BUDGETS = {"element_naming": 3000, "element_extraction": 4000, "definition_alternatives": 2500, "definition_per_element": 1100,
+                   "claims_generation": 4000, "specification_generation": 5000, "critic": 5500, "knowledge_research": 4000,
+                   "grounding_verifier": 4000, "visual_evidence": 2500}
+GRAPH_VERSION = "e2e.v3"  # v3: knowledge_research node + semantic grounding verifier
 MAX_BUDGET = 16000
 ELEMENT_POLICIES = ("interrupt", "auto", "oracle")
 SELECTION_POLICIES = ("interrupt", "ai_recommendation")
@@ -75,7 +85,8 @@ class E2EConfig:
     reasoning_effort: str | None = "low"  # default for every agent (provider must support reasoning)
     # Per-agent override. Extraction and definitions are close to copying/structuring; a reasoning-off extraction probe on
     # synthetic:P9101 gave the same elements with 683 instead of 2,653 output tokens (data/demo/reasoning_probe_20261231).
-    reasoning_by_agent: dict = field(default_factory=lambda: {"element_extraction": "off", "element_naming": "off", "definition_alternatives": "off"})
+    reasoning_by_agent: dict = field(default_factory=lambda: {"element_extraction": "off", "element_naming": "off", "definition_alternatives": "off",
+                                                              "knowledge_research": "off", "grounding_verifier": "off"})
     budgets: dict = field(default_factory=lambda: dict(DEFAULT_BUDGETS))
     element_policy: str = "auto"
     selection_policy: str = "ai_recommendation"
@@ -101,6 +112,7 @@ class E2EDeps:
     kb_index: KnowledgeBaseIndex
     case_source: CaseSource
     cache: ResponseCache | None = None
+    vision_llm: BaseChatModel | None = None  # vision-capable model for technical drawings (synthetic/authorized inputs only)
     oracle: dict = field(default_factory=dict)  # case_id -> [approved element names] (synthetic gold, tests/ablations only)
 
 
@@ -115,11 +127,14 @@ class E2EState(TypedDict, total=False):
     analysis: dict  # deterministic invention analysis: sections, prior art, advantages
     extraction: dict
     extraction_issues: list[str]
+    visual: dict  # reference labels detected in figures (validated against image bounds and local OCR), linked by numeral
     retrieval: dict  # element id -> retrieved historical definitions (general knowledge candidates)
     naming: dict  # name suggestions per extracted element + separate additional-element suggestions (never auto-approved)
     naming_issues: list[str]
     element_review: dict
     approved_elements: list[dict]
+    research: dict  # general principles (with applicability) vs historical-specific details, per approved element
+    research_issues: list[str]
     definitions: dict
     definition_issues: list[str]
     definition_selection: dict
@@ -143,7 +158,8 @@ def _model_params(llm: BaseChatModel) -> dict:
 
 
 def call_agent(llm: BaseChatModel, *, agent: str, prompt_version: str, system: str, user: str, budget: int, required: tuple,
-               classification: str, cache: ResponseCache | None, config: dict | None, reasoning: str | None = None) -> tuple[dict, dict]:
+               classification: str, cache: ResponseCache | None, config: dict | None, reasoning: str | None = None,
+               images: list[dict] | None = None) -> tuple[dict, dict]:
     """One agent call with cache, truncation check and a single doubled-budget retry. Returns (parsed, call record)."""
     if reasoning is not None and hasattr(llm, "reasoning_effort") and reasoning != llm.reasoning_effort:
         llm = llm.model_copy(update={"reasoning_effort": reasoning})
@@ -151,19 +167,23 @@ def call_agent(llm: BaseChatModel, *, agent: str, prompt_version: str, system: s
     # The exact prompts sent are kept with the call (shown in the inspector); the key is never part of them.
     record: dict[str, Any] = {"agent": agent, "prompt_version": prompt_version, "model_id": params["model_id"],
                               "reasoning_effort": params["reasoning_effort"], "attempts": [], "system_prompt": system, "user_input": user,
-                              "generation_settings": {k: v for k, v in params.items() if k != "model_id"}}
+                              "generation_settings": {k: v for k, v in params.items() if k != "model_id"},
+                              "images": [{"path": i["path"], "sha256": i["sha256"]} for i in images or []]}
     for attempt, cur_budget in enumerate((budget, min(budget * 2, MAX_BUDGET)), start=1):
         # max_tokens is not part of the key: only complete (non-truncated) outputs are cached, and those are valid at any budget.
-        key = ResponseCache.key(params=params, prompt_version=prompt_version, system=system, user=user)
+        key = ResponseCache.key(params=params, prompt_version=prompt_version, system=system, user=user,
+                                **({"images": [i["sha256"] for i in images]} if images else {}))
         cached = cache.get(key) if cache else None
         if cached is not None:
             raw, meta, latency = cached["raw"], cached["meta"], 0.0
         else:
             model = llm.model_copy(update={"max_tokens": cur_budget}) if hasattr(llm, "max_tokens") else llm
             start = time.perf_counter()
-            message = model.invoke([SystemMessage(system), HumanMessage(user)],
+            span_id = str(uuid.uuid4())  # passed as the LangChain run id: the local tracer uses it as the generation span id
+            human = HumanMessage([{"type": "text", "text": user}] + [{"type": "local_image", "path": i["path"]} for i in images]) if images else HumanMessage(user)
+            message = model.invoke([SystemMessage(system), human],
                                    config={"metadata": {"agent": agent, "prompt_version": prompt_version, "attempt": attempt},
-                                           "run_name": f"{agent}.llm", "callbacks": (config or {}).get("callbacks")},
+                                           "run_name": f"{agent}.llm", "callbacks": (config or {}).get("callbacks"), "run_id": span_id},
                                    data_classification=classification)
             latency = round(time.perf_counter() - start, 3)
             raw = message.content if isinstance(message.content, str) else str(message.content)
@@ -171,7 +191,8 @@ def call_agent(llm: BaseChatModel, *, agent: str, prompt_version: str, system: s
             meta = {"model_name": rm.get("model_name"), "provider": rm.get("provider"), "finish_reason": rm.get("finish_reason"),
                     "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
                     "reasoning_tokens": rm.get("reasoning_tokens"), "cost_usd": rm.get("cost_usd"), "provider_latency_s": rm.get("latency_s")}
-        att = {"attempt": attempt, "max_tokens": cur_budget, "cache_hit": cached is not None, "latency_s": latency, **meta}
+        att = {"attempt": attempt, "max_tokens": cur_budget, "cache_hit": cached is not None, "latency_s": latency, **meta,
+               "span_id": None if cached is not None else span_id}
         truncated = meta.get("finish_reason") == "length"
         try:
             parsed = parse_json_object(raw, required)
@@ -182,7 +203,7 @@ def call_agent(llm: BaseChatModel, *, agent: str, prompt_version: str, system: s
         if parsed is not None and (not truncated or attempt == 2):
             if cache and cached is None:
                 cache.put(key, {"raw": raw, "meta": meta, "agent": agent, "prompt_version": prompt_version})
-            record.update(status="ok", raw_output=raw, budget_retry=attempt > 1, **{k: att.get(k) for k in
+            record.update(status="ok", raw_output=raw, budget_retry=attempt > 1, span_id=att["span_id"], **{k: att.get(k) for k in
                           ("max_tokens", "cache_hit", "finish_reason", "input_tokens", "output_tokens", "reasoning_tokens", "cost_usd")})
             record["latency_s"] = round(sum(a["latency_s"] for a in record["attempts"]), 3)
             return parsed, record
@@ -230,6 +251,36 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
         parsed, call = run(state, config, "element_extraction", EX.PROMPT_VERSION, EX.SYSTEM_PROMPT, EX.build_user(text, state.get("title")),
                            cfg.budgets["element_extraction"], EX.REQUIRED_KEYS)
         return {"extraction": parsed, "extraction_issues": EX.structural_issues(parsed, text), "calls": [call]}
+
+    def visual_evidence(state: dict, config: RunnableConfig = None) -> dict:
+        """Read technical drawings with the vision model (if configured and the case has figures)."""
+        case = deps.case_source.load(state["case_id"])
+        figures = [im for d in case.documents for im in d.get("images") or [] if im.get("abs_path")]
+        if not figures:
+            return {"visual": {"status": "not_run", "reason": "no figures in the inputs", "detections": [], "by_element": {}}}
+        if deps.vision_llm is None:
+            return {"visual": {"status": "not_run", "reason": "no vision model configured", "figures": len(figures), "detections": [], "by_element": {}}}
+        import hashlib
+
+        elements = state["extraction"].get("elements") or []
+        detections, calls, errors = [], [], []
+        for fig in figures:
+            sha = hashlib.sha256(open(fig["abs_path"], "rb").read()).hexdigest()
+            try:
+                parsed, call = call_agent(deps.vision_llm, agent="visual_evidence", prompt_version=VE.PROMPT_VERSION, system=VE.SYSTEM_PROMPT,
+                                          user=VE.build_user(fig, elements), budget=cfg.budgets["visual_evidence"], required=VE.REQUIRED_KEYS,
+                                          classification=state["data_classification"], cache=deps.cache, config=config,
+                                          images=[{"path": fig["abs_path"], "sha256": sha}])
+            except Exception as exc:  # provider errors on the vision model are recorded; extraction from text is unaffected
+                errors.append({"figure_id": fig.get("figure_id"), "error": f"{type(exc).__name__}: {exc}"[:300]})
+                continue
+            call["figure_id"] = fig.get("figure_id")
+            calls.append(call)
+            detections += VE.validate(parsed, fig)
+        return {"visual": {"status": "done" if calls else "failed", "model_id": getattr(deps.vision_llm, "model_id", None), "figures": len(figures),
+                           "detections": detections, "by_element": VE.link_to_elements(elements, detections), "errors": errors,
+                           "figure_list": [{k: f.get(k) for k in ("figure_id", "page", "caption", "document_id", "path", "width", "height")} for f in figures]},
+                "calls": calls}
 
     def contextual_rag(state: dict, config: RunnableConfig = None) -> dict:
         lp = state.get("leakage_policy") or {}
@@ -312,11 +363,21 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
                                                                  "approved": [a["id"] for a in approved], "rejected": rejected,
                                                                  "names": name_choices}}
 
+    def knowledge_research(state: dict, config: RunnableConfig = None) -> dict:
+        approved = state["approved_elements"]
+        retrieved = {eid: hits[: cfg.definition_context_k] for eid, hits in state["retrieval"]["by_element"].items()}
+        source = state["analysis"]["invention_text"] or state["input_document"]["text"]
+        parsed, call = run(state, config, "knowledge_research", KR.PROMPT_VERSION, KR.SYSTEM_PROMPT,
+                           KR.build_user(state.get("title"), approved, retrieved, source, cfg.definition_context_k),
+                           cfg.budgets["knowledge_research"], KR.REQUIRED_KEYS)
+        research, issues = KR.validate(parsed, approved, retrieved, source)
+        return {"research": research, "research_issues": issues, "calls": [call]}
+
     def definition_alternatives(state: dict, config: RunnableConfig = None) -> dict:
         approved = state["approved_elements"]
         retrieved = {eid: hits[: cfg.definition_context_k] for eid, hits in state["retrieval"]["by_element"].items()}
         budget = cfg.budgets["definition_alternatives"] + cfg.budgets["definition_per_element"] * len(approved)
-        user = DA.build_user(state.get("title"), approved, retrieved, cfg.definition_context_k)
+        user = DA.build_user(state.get("title"), approved, retrieved, cfg.definition_context_k, research=state.get("research"))
         parsed, call = run(state, config, "definition_alternatives", DA.PROMPT_VERSION, DA.SYSTEM_PROMPT, user, budget, DA.REQUIRED_KEYS)
         issues = DA.structural_issues(parsed, [e["id"] for e in approved], retrieved, state["input_document"]["text"])
         return {"definitions": parsed, "definition_issues": issues, "calls": [call]}
@@ -376,9 +437,39 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
         support = G.support_vocabulary(state["analysis"]["invention_text"], state.get("title"), state["approved_elements"], accepted)
         return support, G.historical_vocabulary(state["retrieval"])
 
+    def _historical_texts(state) -> list[str]:
+        return [h.get("text", "") for hits in (state["retrieval"].get("by_element") or {}).values() for h in hits]
+
+    def _semantic(state, config, items: list[dict], agent: str) -> tuple[list[dict] | None, list[dict], str | None]:
+        """Semantic verification; returns (rows | None on failure, calls, error)."""
+        source = state["analysis"]["invention_text"] or state["input_document"]["text"]
+        hist = _historical_texts(state)
+        try:
+            parsed, call = run(state, config, agent, GV.PROMPT_VERSION, GV.SYSTEM_PROMPT, GV.build_user(items, source, hist),
+                               cfg.budgets["grounding_verifier"], GV.REQUIRED_KEYS)
+        except AgentFailed as exc:
+            return None, [], str(exc)[:300]
+        return GV.validate(parsed, items, source, hist), [call], None
+
     def definition_grounding_gate(state: dict, config: RunnableConfig = None) -> dict:
         support, hist = _vocab({**state, "definition_grounding": {}})
-        rows = G.check_definitions(state["selected_definitions"], state["definitions"], support, hist)
+        lexical = G.check_definitions(state["selected_definitions"], state["definitions"], support, hist)
+        defs = {d.get("element_id"): d for d in state["definitions"].get("definitions") or []}
+        items = [{"item_id": f"{e['id']}:{a.get('id')}", "text": a.get("text", "")}
+                 for e in state["selected_definitions"] for a in (defs.get(e["id"]) or {}).get("alternatives") or []]
+        sem, sem_calls, sem_error = _semantic(state, config, items, "grounding_verifier_definitions")
+        sem_by = {r["item_id"]: r for r in sem or []}
+        rows = []
+        for r in lexical:
+            alt_sem = {k.split(":", 1)[1]: v for k, v in sem_by.items() if k.split(":", 1)[0] == r["element_id"]}
+            alt_sem = {k: G.reconcile_semantic(v, G.classify(v["text"], support, hist)["historical_only"]) for k, v in alt_sem.items()}
+            chosen = alt_sem.get(r["definition_id"])
+            if chosen is not None and chosen["verified"]:
+                decided = {"passed": chosen["passed"], "decision_basis": "semantic_verifier", "semantic": chosen}
+            else:
+                decided = {"passed": r["passed"], "decision_basis": "lexical_fallback", "semantic": None}
+            rows.append({**r, "lexical_passed": r["passed"], "lexical_warnings": {"historical_only": r["historical_only"], "ungrounded": r["ungrounded"]},
+                         "semantic_alternatives": alt_sem, **decided})
         failed = [r for r in rows if not r["passed"]]
         alts = {d.get("element_id"): {a.get("id"): a for a in d.get("alternatives") or []} for d in state["definitions"].get("definitions") or []}
         actions, accepted, reviewer = {}, [], None
@@ -395,7 +486,8 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
         elif failed:
             reviewer = GATE_LABEL
             for r in failed:
-                best = G.most_grounded(r)
+                sem_ok = [k for k, v in (r.get("semantic_alternatives") or {}).items() if v["verified"] and v["passed"]]
+                best = ("D2" if "D2" in sem_ok else sem_ok[0]) if sem_ok else (G.most_grounded(r) if r["decision_basis"] == "lexical_fallback" else None)
                 actions[r["element_id"]] = {"action": "auto_substitution", "definition_id": best} if best else {"action": "unresolved"}
         selected = []
         for sdef in state["selected_definitions"]:
@@ -408,16 +500,39 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
             elif act and act["action"] == "accept":
                 accepted.append(sdef["definition"])
             selected.append(sdef)
-        after = G.check_definitions(selected, state["definitions"], support, hist)
+        after = []
+        for sdef, r in zip(selected, G.check_definitions(selected, state["definitions"], support, hist)):
+            v = G.reconcile_semantic(sem_by.get(f"{sdef['id']}:{sdef.get('definition_id')}"), r["historical_only"])
+            if sdef.get("edited"):
+                after.append({**r, "passed": r["passed"], "decision_basis": "human_edit_lexical_only_not_semantically_reverified"})
+            elif v is not None and v["verified"]:
+                after.append({**r, "lexical_passed": r["passed"], "passed": v["passed"], "decision_basis": "semantic_verifier", "semantic": v})
+            else:
+                after.append({**r, "decision_basis": "lexical_fallback"})
         unresolved = [r["element_id"] for r in after if not r["passed"] and (actions.get(r["element_id"]) or {}).get("action") != "accept"]
-        return {"selected_definitions": selected,
+        return {"selected_definitions": selected, "calls": sem_calls,
                 "definition_grounding": {"before": rows, "after": after, "actions": actions, "reviewer": reviewer, "accepted_texts": accepted,
-                                         "unresolved": unresolved, "passed": not unresolved}}
+                                         "unresolved": unresolved, "passed": not unresolved, "semantic_error": sem_error}}
+
+    def _claims_grounding(state, config, claims, stage) -> tuple[dict, list[dict]]:
+        support, hist = _vocab(state)
+        lexical = G.check_claims(claims, support, hist)
+        accepted = " ".join((state.get("definition_grounding") or {}).get("accepted_texts") or [])
+        items = [{"item_id": str(c["no"]), "text": c["text"]} for c in claims]
+        sem, calls, err = _semantic({**state, "analysis": {**state["analysis"], "invention_text": (state["analysis"]["invention_text"] + "\n" + accepted).strip()}},
+                                    config, items, "grounding_verifier_claims")
+        sem_by = {r["item_id"]: r for r in sem or []}
+        rows = []
+        for r in lexical:
+            v = G.reconcile_semantic(sem_by.get(str(r["claim"])), r["historical_only"])
+            basis = "semantic_verifier" if v is not None and v["verified"] else "lexical_fallback"
+            rows.append({**r, "lexical_passed": r["passed"], "lexical_warnings": {"historical_only": r["historical_only"], "ungrounded": r["ungrounded"]},
+                         "passed": v["passed"] if basis == "semantic_verifier" else r["passed"], "decision_basis": basis, "semantic": v})
+        return {"rows": rows, "passed": all(r["passed"] for r in rows), "stage": stage, "semantic_error": err}, calls
 
     def claims_grounding_gate(state: dict, config: RunnableConfig = None) -> dict:
-        support, hist = _vocab(state)
-        rows = G.check_claims(state["claims"], support, hist)
-        return {"claims_grounding": {"rows": rows, "passed": all(r["passed"] for r in rows), "stage": "after_claims_generation"}}
+        res, calls = _claims_grounding(state, config, state["claims"], "after_claims_generation")
+        return {"claims_grounding": res, "calls": calls}
 
     def _gate_check(state) -> list[dict]:
         cg = state.get("claims_grounding") or {}
@@ -447,10 +562,9 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
             parsed, call = run(state, config, "specification_revision", SP.PROMPT_VERSION + "+rev1", SP.SYSTEM_PROMPT + SP.REVISION_SUFFIX,
                                SP.build_revision_user(_spec_user(state, claims), spec, issues), cfg.budgets["specification_generation"], SP.REQUIRED_KEYS)
             spec, calls = parsed, calls + [call]
-        support, hist = _vocab(state)
-        rows = G.check_claims(claims, support, hist)
-        return {"claims_grounding": {"rows": rows, "passed": all(r["passed"] for r in rows), "stage": "after_revision",
-                                     "before_revision": state.get("claims_grounding")},
+        res, gcalls = _claims_grounding(state, config, claims, "after_revision")
+        calls = calls + gcalls
+        return {"claims_grounding": {**res, "before_revision": state.get("claims_grounding")},
                 "revision": {"iteration": 1, "claim_issues": claim_issues, "spec_issues": spec_issues,
                              "claims_before": state["claims"], "specification_before": state["specification"]},
                 "claims": claims, "specification": spec, "calls": calls,
@@ -466,15 +580,17 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
                           "grounding_passed": gates_ok, "status": "draft_for_review" if gates_ok else "needs_review",
                           "document_text": SP.to_text(state["specification"], state.get("title")) + "\n\n" + claims_text}}
 
-    return {"invention_analysis": invention_analysis, "element_extraction": element_extraction, "contextual_rag": contextual_rag,
-            "element_naming": element_naming, "element_approval": element_approval, "definition_alternatives": definition_alternatives,
+    return {"invention_analysis": invention_analysis, "element_extraction": element_extraction, "visual_evidence": visual_evidence,
+            "contextual_rag": contextual_rag,
+            "element_naming": element_naming, "element_approval": element_approval, "knowledge_research": knowledge_research,
+            "definition_alternatives": definition_alternatives,
             "definition_selection": definition_selection, "definition_grounding_gate": definition_grounding_gate,
             "claims_generation": claims_generation, "claims_grounding_gate": claims_grounding_gate,
             "specification_generation": specification_generation, "critic": critic, "revision": revision, "finalize": finalize}
 
 
-NODE_ORDER = ("invention_analysis", "element_extraction", "contextual_rag", "element_naming", "element_approval", "definition_alternatives",
-              "definition_selection", "definition_grounding_gate", "claims_generation", "claims_grounding_gate",
+NODE_ORDER = ("invention_analysis", "element_extraction", "visual_evidence", "contextual_rag", "element_naming", "element_approval", "knowledge_research",
+              "definition_alternatives", "definition_selection", "definition_grounding_gate", "claims_generation", "claims_grounding_gate",
               "specification_generation", "critic")
 
 
@@ -485,11 +601,11 @@ def build_e2e_graph(cfg: E2EConfig, deps: E2EDeps, *, checkpointer=None):
     for name, fn in nodes.items():
         g.add_node(name, fn)
     g.add_edge(START, NODE_ORDER[0])
-    for a, b in zip(NODE_ORDER[:4], NODE_ORDER[1:5]):
+    for a, b in zip(NODE_ORDER[:5], NODE_ORDER[1:6]):
         g.add_edge(a, b)
-    g.add_conditional_edges("element_approval", lambda s: "definition_alternatives" if s.get("approved_elements") else "finalize_empty",
-                            {"definition_alternatives": "definition_alternatives", "finalize_empty": END})
-    for a, b in zip(NODE_ORDER[5:-1], NODE_ORDER[6:]):
+    g.add_conditional_edges("element_approval", lambda s: "knowledge_research" if s.get("approved_elements") else "finalize_empty",
+                            {"knowledge_research": "knowledge_research", "finalize_empty": END})
+    for a, b in zip(NODE_ORDER[6:-1], NODE_ORDER[7:]):
         g.add_edge(a, b)
     def _after_critic(s):
         gate_failed = not (s.get("claims_grounding") or {}).get("passed", True)

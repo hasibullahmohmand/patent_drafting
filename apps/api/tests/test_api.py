@@ -41,7 +41,31 @@ def test_upload_defaults_to_corporate_and_rejects_final_patents(monkeypatch, tmp
     assert prev["prior_art_text"] == "Eski." and "plaka (1)" in prev["invention_text"]
     bad = client.post("/api/documents", files={"file": ("p.txt", b"x")}, data={"role": "final_patent"})
     assert bad.status_code == 400 and "final patents" in bad.json()["detail"]
-    assert client.post("/api/documents", files={"file": ("p.pdf", b"x")}).status_code == 400
+    bad = client.post("/api/documents", files={"file": ("p.pdf", b"x")})
+    assert bad.status_code == 400 and "cannot be read" in bad.json()["detail"]  # corrupt PDF: clear error, nothing kept
+    assert client.post("/api/documents", files={"file": ("p.exe", b"x")}).status_code == 400
+
+
+def test_pdf_docx_and_drawing_uploads_are_extracted_with_figures(monkeypatch, tmp_path):
+    from evaluation.benchmarks import synthetic_drawings as SD
+
+    monkeypatch.setattr(documents, "UPLOAD_DIR", tmp_path / "up")
+    fig = SD.draw_case("synthetic:P9102", tmp_path / "d")
+    pdf, docx = SD.write_pdf("synthetic:P9102", fig, tmp_path / "d" / "b.pdf"), SD.write_docx("synthetic:P9102", fig, tmp_path / "d" / "b.docx")
+    for path, role, kind in ((pdf, "invention_disclosure_form", "pdf"), (docx, "invention_disclosure_form", "docx"), (Path(fig["path"]), "technical_drawings", "png")):
+        meta = client.post("/api/documents", files={"file": (path.name, path.read_bytes())}, data={"role": role, "data_classification": "synthetic"}).json()
+        prev = client.get(f"/api/documents/{meta['document_id']}").json()
+        ims = prev["extraction"]["images"]
+        assert meta["file_type"] == kind and len(ims) == 1 and ims[0]["figure_id"] in ("Şekil 1",)
+        if kind != "png":
+            assert "kilit mandalı (11)" in prev["text"] and ims[0]["caption"].startswith("Şekil 1")
+        if kind == "pdf":
+            assert ims[0]["page"] == 2
+        if kind == "docx":
+            assert prev["extraction"]["tables"]  # the reference table is kept
+        img = client.get(f"/api/documents/{meta['document_id']}/image", params={"path": ims[0]["path"]})
+        assert img.status_code == 200 and len(img.content) > 1000
+    assert client.get(f"/api/documents/{meta['document_id']}/image", params={"path": "../meta.json"}).status_code == 404
 
 
 def test_retrieval_search_excludes_active_family_lexical():

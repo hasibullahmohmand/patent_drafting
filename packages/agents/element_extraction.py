@@ -44,7 +44,7 @@ def structural_issues(parsed: dict, text: str) -> list[str]:
             issues.append("element_missing_id_or_name")
             continue
         ids.add(e["id"])
-        if e.get("evidence") and e["evidence"] not in text:
+        if e.get("evidence") and " ".join(e["evidence"].split()) not in " ".join(text.split()):  # line breaks in PDF text are not differences
             issues.append(f"{e['id']}:evidence_not_verbatim")
         if e["name"].lower() not in text.lower():
             issues.append(f"{e['id']}:name_not_in_text")

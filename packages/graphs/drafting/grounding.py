@@ -122,7 +122,35 @@ def check_claims(claims: list[dict], support: frozenset, historical: frozenset) 
 
 def as_issues(claim_rows: list[dict]) -> list[dict]:
     """Failed claim-gate rows in the critic's issue format (fed to the single revision)."""
-    return [{"severity": "high", "category": "unsupported_content", "target": f"claim:{r['claim']}",
-             "problem": "Historical-only content not in the invention text: " + ", ".join(r["historical_only"]),
-             "suggestion": "Remove these features or replace them with wording from SOURCE TEXT.", "evidence": "source_grounding_gate"}
-            for r in claim_rows if not r["passed"]]
+    out = []
+    for r in claim_rows:
+        if r["passed"]:
+            continue
+        if r.get("decision_basis") == "semantic_verifier":
+            problem = "Statements not grounded in the invention text (semantic verifier): " + "; ".join(r["semantic"]["blocking"])
+        else:
+            problem = "Historical-only content not in the invention text: " + ", ".join(r["historical_only"])
+        out.append({"severity": "high", "category": "unsupported_content", "target": f"claim:{r['claim']}", "problem": problem,
+                    "suggestion": "Remove these features or replace them with wording from SOURCE TEXT.", "evidence": "source_grounding_gate"})
+    return out
+
+
+def reconcile_semantic(sem_row: dict | None, historical_only: list[str]) -> dict | None:
+    """Cross-check a semantic verdict against lexical historical-only words.
+
+    A historical-only word occurs in retrieved historical definitions but nowhere in the invention text, so a
+    verbatim source quote can never contain it. The semantic verdict is kept only when every such word is part of
+    a statement the verifier explicitly classified as ``paraphrase_supported`` with a verbatim quote; otherwise the
+    item is blocked, unless the verifier already blocks a statement containing the word (observed failure: a whole definition marked ``supported`` with a partial quote while it
+    carried historical details).
+    """
+    if sem_row is None or not sem_row.get("verified") or not historical_only:
+        return sem_row
+    para = [s for s in sem_row.get("statements") or [] if s.get("status") == "paraphrase_supported" and s.get("source_quote_verbatim")]
+    flagged = [s for s in sem_row.get("statements") or [] if s.get("status") in ("historical_detail", "unsupported")]  # already blocking
+    covered_vocab = vocabulary(*[s.get("statement", "") for s in para + flagged])
+    uncovered = [w for w in historical_only if not matches(w, covered_vocab)]
+    if not uncovered:
+        return {**sem_row, "lexical_conflict": []}
+    note = "Historical-only terms not covered by a verified paraphrase: " + ", ".join(uncovered)
+    return {**sem_row, "passed": False, "lexical_conflict": uncovered, "blocking": list(sem_row.get("blocking") or []) + [note]}

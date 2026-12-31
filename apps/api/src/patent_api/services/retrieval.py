@@ -77,3 +77,102 @@ def search(query: str, element_name: str | None, case_id: str | None, k: int, me
                                "synthetic_relevance": qrels.get(d.metadata["definition_id"])} for d in docs]}
     return {"query": query, "element_name": element_name, "case_id": case_id, "excluded_family": fam, "k": k, "methods": out,
             "relevance_note": "synthetic_relevance = developer-written synthetic qrels (0/1/2), not expert labels" if qrels else None}
+
+
+# ------------------------------------------------------------------ real historical knowledge base (local only)
+# The 9,034-definition corpus from Phase 1 (data/processed/definitions.jsonl, ignored by git). Kept apart from the
+# synthetic mode: it is searched locally and its content is never sent to an external model (live generation
+# sessions use the synthetic knowledge base). Leakage protection excludes all six frozen benchmark families
+# (development + held-out of davinci_split_v1, by project-code family), exact duplicates of their texts, and confirmed
+# near-duplicates (none confirmed yet: candidates are listed for review, not excluded silently). Patent-family
+# mappings beyond the project-code family are not invented.
+# Dense retrieval over this corpus needs its BGE-M3 embeddings, which are not stored locally (the Colab cache was not
+# retained and the CPU re-encoding is not repeated by decision), so only exact-name and BM25 methods are offered.
+REAL_METHODS = {"R1_exact_name": "Exact name", "R2_bm25": "BM25 (lexical)", "R5_lexical_fusion": "Exact name + BM25 (RRF)"}
+_real: dict = {}
+
+
+def _real_paths():
+    from patent_api.config import DATA, EXPERIMENTS
+
+    return DATA / "processed" / "definitions.jsonl", EXPERIMENTS / "splits" / "davinci_split_v1.json", DATA / "experiments" / "retrieval"
+
+
+def real_environment() -> dict:
+    with _lock:
+        if "corpus" in _real:
+            return _real
+        import json as _json
+
+        from rag.retrieval.corpus import load_corpus
+        from rag.retrieval.leakage import build_policy
+
+        defs, split_file, ret_dir = _real_paths()
+        if not defs.exists():
+            _real.update(corpus=None, error="real knowledge base not found under data/processed")
+            return _real
+        t = time.perf_counter()
+        corpus = load_corpus(defs)
+        split = _json.loads(split_file.read_text(encoding="utf-8")) if split_file.exists() else {}
+        families = {family_key(c) for c in (split.get("development") or []) + (split.get("held_out_test") or [])} - {None}
+        confirmed_file = ret_dir / "confirmed_near_duplicates.json"
+        confirmed = _json.loads(confirmed_file.read_text(encoding="utf-8")) if confirmed_file.exists() else []
+        policy = build_policy(corpus, None, families, confirmed_near_duplicates=confirmed)
+        index = KnowledgeBaseIndex(corpus)
+        audit = dict(policy.audit)
+        cands = audit.pop("near_duplicate_candidates", {})
+        _real.update(corpus=corpus, index=index, policy=policy, error=None,
+                     status={"corpus_size": len(corpus), "mode": "real_local_only", "split_id": split.get("split_id"),
+                             "excluded_benchmark_families": len(families), "audit": audit,
+                             "near_duplicate_candidates_for_review": len(cands), "confirmed_near_duplicates": len(confirmed),
+                             "methods": REAL_METHODS, "dense_available": False,
+                             "dense_note": "BGE-M3 embeddings of the 9,034 definitions are not stored locally (Colab cache not retained; CPU "
+                                           "re-encoding not repeated by decision). Imported Colab metrics are shown under Evaluation.",
+                             "external_models": "never: real corpus content stays on this machine",
+                             "index_seconds": round(time.perf_counter() - t, 2)})
+        return _real
+
+
+def real_status() -> dict:
+    env = real_environment()
+    return env["status"] if env.get("corpus") else {"error": env.get("error"), "mode": "real_local_only"}
+
+
+def real_search(query: str, element_name: str | None, k: int, methods: list[str]) -> dict:
+    env = real_environment()
+    if not env.get("corpus"):
+        return {"error": env.get("error")}
+    pol = env["policy"]
+    out = {}
+    for m in methods:
+        if m not in REAL_METHODS:
+            out[m] = {"label": m, "error": "not available for the real corpus (no stored dense embeddings)"}
+            continue
+        t = time.perf_counter()
+        r = CaseBoundRetriever(index=env["index"], method=m, k=k, family_key=None, held_out_texts=pol.protected_texts,
+                               excluded_families=pol.held_out_families, excluded_definition_ids=pol.near_duplicate_ids,
+                               element_name=element_name or query)
+        docs = r.invoke(query)
+        out[m] = {"label": REAL_METHODS[m], "seconds": round(time.perf_counter() - t, 3),
+                  "results": [{"rank": d.metadata["rank"], "definition_id": d.metadata["definition_id"], "element_name": d.metadata["element_name"],
+                               "patent_title": d.metadata["patent_title"], "score": d.metadata["score"], "text": d.page_content,
+                               "specificity_markers": d.metadata["specificity_markers"]} for d in docs]}
+    return {"query": query, "element_name": element_name, "k": k, "mode": "real_local_only", "methods": out,
+            "leakage": {"excluded_benchmark_families": len(pol.held_out_families), "excluded_exact_duplicates": pol.audit.get("excluded_exact_duplicates"),
+                        "excluded_confirmed_near_duplicates": len(pol.near_duplicate_ids)},
+            "relevance_note": "no relevance labels for the real corpus in this view (expert labels not available)"}
+
+
+def colab_artifacts() -> list[dict]:
+    """Completed Colab retrieval runs (imported files), read only."""
+    import json as _json
+
+    _, _, ret_dir = _real_paths()
+    rows = []
+    for d in sorted((ret_dir / "colab").glob("*")) if (ret_dir / "colab").exists() else []:
+        m = d / "proxy" / "metrics.json"
+        rows.append({"run": d.name, "config": _json.loads((d / "config.json").read_text(encoding="utf-8")) if (d / "config.json").exists() else None,
+                     "wallclock": _json.loads((d / "colab_wallclock.json").read_text(encoding="utf-8")) if (d / "colab_wallclock.json").exists() else None,
+                     "comparison_table": (d / "proxy" / "comparison_table.md").read_text(encoding="utf-8") if (d / "proxy" / "comparison_table.md").exists() else None,
+                     "has_metrics": m.exists(), "label": "weak automatic labels (cross-family name match), not ground truth"})
+    return rows

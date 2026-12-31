@@ -81,3 +81,6 @@ docker-compose.override.yaml
 
 # Local datasets (raw, processed, real-data reports) — never commit
 /data/
+
+# frontend source folder (not a Python build lib/)
+!apps/web/src/lib/

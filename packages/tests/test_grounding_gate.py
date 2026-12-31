@@ -17,6 +17,8 @@ from agents import critic as CR
 from agents import definition_alternatives as DA
 from agents import element_extraction as EX
 from agents import element_naming as NM
+from agents import grounding_verifier as GV
+from agents import knowledge_research as KR
 from agents import specification as SP
 from evaluation.experiments.agent_experiment import synthetic_environment
 from graphs.drafting import grounding as G
@@ -76,9 +78,47 @@ def test_most_grounded_prefers_supported_alternative():
     assert G.most_grounded(row) == "D2"
 
 
-def responder(revised_claim: str):
+INVENTED_DETAIL = "elektrik motoruyla tahrik edilen"  # in neither the invention nor any historical definition
+
+
+def semantic_verifier(mode: str):
+    """Scripted verifier responses: 'semantic' classifies like a correct verifier would; 'fail' returns no JSON;
+    'bad_quotes' claims support with a quote that is not in the source."""
+    def answer(user: str) -> str:
+        if mode == "fail":
+            return "not json"
+        items = json.loads(user.split("ITEMS:\n", 1)[1])
+        out = []
+        for it in items:
+            t = it["text"]
+            source = user.split("SOURCE:\n", 1)[1].split("\n\nHISTORICAL:", 1)[0] if "SOURCE:\n" in user else ""
+            if "yuvaya geçen" in t and "yuvaya geçen" in source:  # reviewer-accepted text is part of SOURCE
+                st = [{"statement": "yuvaya geçen", "status": "supported", "source_quote": "yuvaya geçen", "historical_quote": None, "reason": "accepted"}]
+            elif "yuvaya geçen" in t:
+                st = [{"statement": "yuvaya geçen", "status": "historical_detail", "source_quote": None, "historical_quote": "yuvaya geçen",
+                       "reason": "only in historical definition"}]
+            elif INVENTED_DETAIL in t:
+                st = [{"statement": INVENTED_DETAIL, "status": "unsupported", "source_quote": None, "historical_quote": None, "reason": "invented"}]
+            elif mode == "bad_quotes":
+                st = [{"statement": "kanadı tutar", "status": "paraphrase_supported", "source_quote": "kanadı sıkıca kavrar", "historical_quote": None,
+                       "reason": "x"}]
+            else:
+                st = [{"statement": "kanadı tutar", "status": "paraphrase_supported", "source_quote": "açık konumda kanadı tutan", "historical_quote": None,
+                       "reason": "same meaning"}]
+            out.append({"item_id": it["item_id"], "statements": st})
+        return json.dumps({"items": out}, ensure_ascii=False)
+    return answer
+
+
+def responder(revised_claim: str, verifier: str = "semantic"):
+    gv = semantic_verifier(verifier)
+
     def respond(messages, meta):
         pv = meta.get("prompt_version", "")
+        if pv == GV.PROMPT_VERSION:
+            return gv(messages[-1].content)
+        if pv == KR.PROMPT_VERSION:
+            return json.dumps({"elements": []})
         if pv == EX.PROMPT_VERSION:
             return json.dumps({"summary": "Kanat kilitleme.", "elements": [{"id": i, "kind": "physical", "name": n, "ref": r, "term": n, "evidence": ev}
                                                                           for i, n, r, ev in ELEMENTS],
@@ -109,9 +149,9 @@ def responder(revised_claim: str):
     return respond
 
 
-def make(tmp_path, revised_claim=CLEAN_CLAIM1, selection_policy="ai_recommendation"):
+def make(tmp_path, revised_claim=CLEAN_CLAIM1, selection_policy="ai_recommendation", verifier="semantic"):
     corpus, source = synthetic_environment()
-    llm = DeterministicFakeChatModel(responder=responder(revised_claim), calls=[])
+    llm = DeterministicFakeChatModel(responder=responder(revised_claim, verifier), calls=[])
     cfg = E2EConfig(model_id="fake/deterministic-v1", retrieval_method="R5_lexical_fusion", selection_policy=selection_policy)
     return build_e2e_graph(cfg, E2EDeps(llm=llm, kb_index=KnowledgeBaseIndex(corpus), case_source=source,
                                         cache=ResponseCache(tmp_path / "c", enabled=False)))
@@ -157,3 +197,74 @@ def test_human_accept_without_justification_stays_unresolved(tmp_path):
     graph.invoke(Command(resume={"choices": {"E2": "D3"}, "reviewer": "test_user"}), conf)
     state = graph.invoke(Command(resume={"resolutions": {"E2": {"action": "accept"}}, "reviewer": "test_user"}), conf)
     assert state["definition_grounding"]["unresolved"] == ["E2"] and state["final"]["status"] == "needs_review"
+
+
+# ------------------------------------------------------------------ semantic verifier (lexical checks are warnings)
+def test_semantic_decision_and_lexical_warnings_are_both_recorded(tmp_path):
+    state = make(tmp_path).invoke({"case_id": CASE}, {"configurable": {"thread_id": "s1"}})
+    before = state["claims_grounding"]["before_revision"]["rows"][0]
+    assert before["decision_basis"] == "semantic_verifier" and not before["passed"]
+    assert before["semantic"]["blocking"] == ["yuvaya geçen"] and set(before["lexical_warnings"]["historical_only"]) == {"yuvaya", "geçen"}
+    issue = next(i for i in state["revision"]["claim_issues"] if i["evidence"] == "source_grounding_gate")
+    assert "semantic verifier" in issue["problem"] and "yuvaya geçen" in issue["problem"]
+
+
+def test_lexical_false_positive_is_overruled_by_verified_paraphrase():
+    rows = GV.validate({"items": [{"item_id": "1", "statements": [
+        {"statement": "kanadı açıkken sabit tutar", "status": "paraphrase_supported", "source_quote": "açık konumda kanadı tutan"}]}]},
+        [{"item_id": "1", "text": "Kanat açıkken sabit tutulur."}], INVENTION, [SDEF_015])
+    lexical = G.classify("Kanat açıkken sabit tutulur.", _support(), _hist())
+    assert lexical["ungrounded"] and rows[0]["passed"] and rows[0]["statements"][0]["source_quote_verbatim"]
+
+
+def test_semantic_verifier_catches_invented_detail_that_lexical_only_warns_about():
+    text = CLEAN_CLAIM1.replace("bir serbest bırakma kolu (13)", f"{INVENTED_DETAIL} bir serbest bırakma kolu (13)")
+    lexical = G.classify(text, _support(), _hist())
+    assert lexical["passed"] and lexical["ungrounded"]  # lexical gate: warning only, would pass
+    rows = GV.validate(json.loads(semantic_verifier("semantic")("ITEMS:\n" + json.dumps([{"item_id": "1", "text": text}]))),
+                       [{"item_id": "1", "text": text}], INVENTION, [SDEF_015])
+    assert not rows[0]["passed"] and rows[0]["blocking"] == [INVENTED_DETAIL]
+
+
+def test_unverifiable_support_quote_is_a_warning_not_a_pass_reason(tmp_path):
+    rows = GV.validate(json.loads(semantic_verifier("bad_quotes")("ITEMS:\n" + json.dumps([{"item_id": "1", "text": CLEAN_CLAIM1}]))),
+                       [{"item_id": "1", "text": CLEAN_CLAIM1}], INVENTION, [SDEF_015])
+    assert rows[0]["statements"][0]["status"] == "unverified_support" and rows[0]["warnings"] and rows[0]["passed"]
+
+
+def test_claimed_historical_origin_not_found_is_still_unsupported():
+    rows = GV.validate({"items": [{"item_id": "1", "statements": [
+        {"statement": "titanyum gövde", "status": "historical_detail", "historical_quote": "titanyum gövde"}]}]},
+        [{"item_id": "1", "text": "x"}], INVENTION, [SDEF_015])
+    assert rows[0]["statements"][0]["status"] == "unsupported" and not rows[0]["passed"]
+
+
+def test_verifier_failure_falls_back_to_lexical_gate_with_label(tmp_path):
+    state = make(tmp_path, verifier="fail").invoke({"case_id": CASE}, {"configurable": {"thread_id": "f"}})
+    rows = state["claims_grounding"]["rows"]
+    assert all(r["decision_basis"] == "lexical_fallback" for r in rows) and state["claims_grounding"]["semantic_error"]
+    assert state["definition_grounding"]["before"][1]["decision_basis"] == "lexical_fallback"
+    assert state["definition_grounding"]["actions"]["E2"]["definition_id"] == "D2"  # lexical substitution still works
+
+
+def test_observed_acceptance_run_leak_whole_text_supported_with_partial_quote_is_blocked():
+    """Regression (acceptance session, synthetic P9102): the verifier returned the whole leaky E2 D3 as one 'supported'
+    statement with a partial verbatim quote. The lexical historical-only words must now block it."""
+    d3 = "Kanadı açık konumda tutmak için yuvaya geçen ve geri çekilebilen kilit mandalı."
+    rows = GV.validate({"items": [{"item_id": "E2:D3", "statements": [
+        {"statement": d3, "status": "supported", "source_quote": "açık konumda kanadı tutan bir kilit mandalı (11)"}]}]},
+        [{"item_id": "E2:D3", "text": d3}], INVENTION, [SDEF_015])
+    assert rows[0]["passed"]  # the verifier alone lets it through
+    hist_only = G.classify(d3, _support(), _hist())["historical_only"]
+    assert set(hist_only) == {"yuvaya", "geçen"}
+    r = G.reconcile_semantic(rows[0], hist_only)
+    assert not r["passed"] and set(r["lexical_conflict"]) == {"yuvaya", "geçen"} and "yuvaya" in r["blocking"][-1]
+
+
+def test_reconcile_keeps_explicit_verified_paraphrase_and_clean_items():
+    row = {"verified": True, "passed": True, "blocking": [], "statements": [
+        {"statement": "kanadı yuvaya geçerek tutar", "status": "paraphrase_supported", "source_quote_verbatim": True}]}
+    assert G.reconcile_semantic(row, ["yuvaya", "geçen"])["passed"]
+    unverified_quote = {**row, "statements": [{**row["statements"][0], "source_quote_verbatim": False}]}
+    assert not G.reconcile_semantic(unverified_quote, ["yuvaya"])["passed"]
+    assert G.reconcile_semantic(row, []) is row and G.reconcile_semantic(None, ["x"]) is None

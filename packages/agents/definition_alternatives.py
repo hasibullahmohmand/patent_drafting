@@ -23,7 +23,7 @@ import re
 
 _REF = re.compile(r"\(\d+[a-zA-Z]?\)")
 
-PROMPT_VERSION = "definition_alternatives.v1"
+PROMPT_VERSION = "definition_alternatives.v2"  # v2: researcher-verified general principles as input
 REQUIRED_KEYS = ("definitions",)
 STYLES = ("general", "case", "combined")
 
@@ -31,7 +31,8 @@ SYSTEM_PROMPT = """You write Turkish patent element definitions. Output ONLY com
 For each element you get its term, verbatim case evidence and retrieved historical definitions (general knowledge, with ids).
 Rules:
 - general_knowledge: facts taken only from the retrieved definitions, each with its source ids. Skip invention-specific details of those
-  patents (reference numerals, counts, dimensions, materials, positions). Empty list if nothing is reusable.
+  patents (reference numerals, counts, dimensions, materials, positions). Empty list if nothing is reusable. "verified_principles"
+  were checked to apply to this invention: prefer them; never use "excluded_historical_details".
 - case_facts: facts of the current invention, each with an exact evidence substring.
 - Write exactly three one-sentence definitions without reference numerals:
   D1 general (from general_knowledge), D2 case (structure/function in this invention), D3 combined (general narrowed by essential case facts).
@@ -43,12 +44,19 @@ Schema:
  "recommended":"D1"|"D2"|"D3","reason":str}]}"""
 
 
-def build_user(title: str | None, elements: list[dict], retrieved: dict[str, list[dict]], max_retrieved: int = 3) -> str:
+def build_user(title: str | None, elements: list[dict], retrieved: dict[str, list[dict]], max_retrieved: int = 3,
+               research: dict | None = None) -> str:
+    from agents.knowledge_research import applicable
+
     items = []
     for e in elements:
         hits = [{"id": h["definition_id"], "name": h["element_name"], "text": h["text"]} for h in retrieved.get(e["id"], [])[:max_retrieved]]
-        items.append({"element_id": e["id"], "term": e.get("term") or e["name"], "name": e["name"], "kind": e.get("kind"),
-                      "evidence": e.get("evidence_all") or [e.get("evidence")], "retrieved": hits})
+        item = {"element_id": e["id"], "term": e.get("term") or e["name"], "name": e["name"], "kind": e.get("kind"),
+                "evidence": e.get("evidence_all") or [e.get("evidence")], "retrieved": hits}
+        if research is not None:
+            item["verified_principles"] = applicable(research, e["id"])
+            item["excluded_historical_details"] = [d["detail"] for d in ((research.get("elements") or {}).get(e["id"]) or {}).get("historical_specific", [])]
+        items.append(item)
     return f"INVENTION: {title or '-'}\nELEMENTS:\n" + json.dumps(items, ensure_ascii=False, separators=(",", ":"))
 
 

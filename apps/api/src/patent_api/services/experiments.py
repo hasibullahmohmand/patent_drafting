@@ -65,3 +65,15 @@ def judge_validation() -> list[dict]:
                                                     for r in rows],
                     "label": "llm_judge_not_ground_truth"})
     return out
+
+
+def latest(folder: str, pattern: str) -> dict | None:
+    """Most recent saved result of a small experiment (results.json / summary.json), read only."""
+    d = EXPERIMENTS / folder
+    runs = sorted((p for p in d.glob(pattern) if p.is_dir()), reverse=True) if d.exists() else []
+    for r in runs:
+        for name in ("summary.json", "results.json"):
+            f = r / name
+            if f.exists():
+                return {"run": r.name, "file": f"data/experiments/{folder}/{r.name}/{name}", "data": json.loads(f.read_text(encoding="utf-8"))}
+    return None

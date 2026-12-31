@@ -18,12 +18,20 @@ export function ElementApprovalForm({ pending, onSubmit, busy }: { pending: any;
   const [names, setNames] = useState<Record<string, string>>({});
   const [custom, setCustom] = useState<Record<string, string>>({});
   const [reviewer, setReviewer] = useState("");
+  const [assisted, setAssisted] = useState(false);
   const els: any[] = pending.elements ?? [];
+  const prefill = () => {
+    // AI-assisted: physical elements with evidence, first validated name suggestion (or the source name); the reviewer still decides
+    const ap: Record<string, boolean> = {}, nm: Record<string, string> = {};
+    els.forEach((e) => { if (e.kind === "physical" && e.evidence) { ap[e.id] = true; nm[e.id] = e.name_suggestions?.[0]?.name ?? e.name; } });
+    setApproved(ap); setNames(nm); setAssisted(true);
+  };
   const chosen = (e: any) => (names[e.id] === "__custom__" ? custom[e.id] ?? "" : names[e.id]);
   const ready = reviewer.trim() && els.some((e) => approved[e.id]) && els.filter((e) => approved[e.id]).every((e) => (chosen(e) ?? "").trim());
   return (
     <div>
       <div className="banner warn">Checkpoint: element and name approval. Approve elements of the current invention and choose each approved name.</div>
+      <button onClick={prefill}>Pre-fill with AI suggestions (you still review and submit)</button>
       {els.map((e) => (
         <div className="card" key={e.id} style={{ marginBottom: 10 }}>
           <div className="row">
@@ -72,7 +80,7 @@ export function ElementApprovalForm({ pending, onSubmit, busy }: { pending: any;
       <button className="primary" disabled={!ready || busy}
         onClick={() => {
           const ids = els.filter((e) => approved[e.id]).map((e) => e.id);
-          onSubmit({ approved: ids, names: Object.fromEntries(ids.map((id) => [id, chosen(els.find((e) => e.id === id))])), reviewer: reviewer.trim() });
+          onSubmit({ approved: ids, names: Object.fromEntries(ids.map((id) => [id, chosen(els.find((e) => e.id === id))])), reviewer: reviewer.trim(), assisted_by_ai_suggestions: assisted });
         }}>
         Submit approval
       </button>
@@ -125,17 +133,19 @@ export function GroundingResolutionForm({ pending, onSubmit, busy }: { pending: 
   });
   return (
     <div>
-      <div className="banner bad">Source-grounding gate: these selected definitions contain content found only in historical patents, not in the invention text.</div>
+      <div className="banner bad">Source-grounding gate: the semantic verifier (or, if it failed, the lexical check) found content in these selected definitions that is not supported by the invention text.</div>
       {findings.map((f) => (
         <div className="card" key={f.element_id} style={{ marginBottom: 10 }}>
           <b>{f.element_id}</b> {f.term} — selected {f.definition_id}: «{f.text}»
-          <div>Historical-only words: {f.historical_only.map((w: string) => <Badge key={w} kind="bad">{w}</Badge>)}</div>
+          <div>Decision basis: <Badge>{f.decision_basis}</Badge> {f.semantic?.blocking?.length > 0 && <>blocked statements: {f.semantic.blocking.map((w: string) => <Badge key={w} kind="bad">{w}</Badge>)}</>}</div>
+          <div>Lexical warning (historical-only words): {(f.historical_only ?? []).map((w: string) => <Badge key={w} kind="warn">{w}</Badge>)}</div>
           <div style={{ marginTop: 6 }}>
             {Object.entries(f.alternatives ?? {}).map(([aid, r]: any) => (
               <label key={aid} className="alt">
                 <input type="radio" name={`g-${f.element_id}`} checked={res[f.element_id]?.action === "choose" && res[f.element_id]?.definition_id === aid}
                   onChange={() => set(f.element_id, { action: "choose", definition_id: aid })} />{" "}
-                choose {aid} {r.passed ? <Badge kind="ok">grounded</Badge> : <Badge kind="bad">historical: {r.historical_only.join(", ")}</Badge>}
+                choose {aid} {f.semantic_alternatives?.[aid] ? (f.semantic_alternatives[aid].passed ? <Badge kind="ok">grounded (semantic)</Badge> : <Badge kind="bad">blocked (semantic)</Badge>) : null}{" "}
+                {r.passed ? <Badge kind="ok">lexical ok</Badge> : <Badge kind="warn">lexical: {r.historical_only.join(", ")}</Badge>}
               </label>
             ))}
             <label className="alt">

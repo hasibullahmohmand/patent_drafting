@@ -54,6 +54,11 @@ def build_user(title: str | None, approved: list[dict], retrieved: dict[str, lis
 
 def validate(parsed: dict, approved: list[dict], retrieved: dict[str, list[dict]], source_text: str) -> tuple[dict, list[str]]:
     issues, out = [], {}
+    flat = " ".join(source_text.split())
+
+    def verbatim(q) -> bool:  # whitespace-insensitive: PDF text wraps lines inside phrases
+        return bool(q) and " ".join(str(q).split()) in flat
+
     by_id = {x.get("element_id"): x for x in parsed.get("elements") or [] if isinstance(x, dict)}
     for e in approved:
         x = by_id.get(e["id"]) or {}
@@ -68,14 +73,14 @@ def validate(parsed: dict, approved: list[dict], retrieved: dict[str, list[dict]
             ev = p.get("applicability_evidence") or None
             if not p.get("applies"):
                 status = "not_applicable"
-            elif ev and ev in source_text:
+            elif verbatim(ev):
                 status = "applies_verified"
             else:
                 status = "unverified"
                 issues.append(f"{e['id']}:applicability_evidence_not_verbatim")
             principles.append({"principle": str(p["principle"]), "sources": sources, "applicability": status,
                                "applicability_evidence": ev, "reason": str(p.get("reason") or "")[:160]})
-        facts = [{"fact": str(f.get("fact")), "evidence": f.get("evidence"), "verbatim": bool(f.get("evidence")) and f.get("evidence") in source_text}
+        facts = [{"fact": str(f.get("fact")), "evidence": f.get("evidence"), "verbatim": verbatim(f.get("evidence"))}
                  for f in x.get("case_facts") or [] if isinstance(f, dict) and f.get("fact")]
         specific = [{"detail": str(d.get("detail")), "source": d.get("source")} for d in x.get("historical_specific") or []
                     if isinstance(d, dict) and d.get("detail")]

@@ -5,9 +5,11 @@ from __future__ import annotations
 STEPS = [
     ("invention_analysis", "Invention analysis", "analysis"),
     ("element_extraction", "Element extraction", "extraction"),
+    ("visual_evidence", "Visual evidence (drawings)", "visual"),
     ("contextual_rag", "Contextual RAG", "retrieval"),
     ("element_naming", "Element naming", "naming"),
     ("element_approval", "Element & name approval", "element_review"),
+    ("knowledge_research", "General & case-specific knowledge", "research"),
     ("definition_alternatives", "Three alternative definitions", "definitions"),
     ("definition_selection", "Definition selection", "definition_selection"),
     ("definition_grounding_gate", "Source-grounding gate (definitions)", "definition_grounding"),

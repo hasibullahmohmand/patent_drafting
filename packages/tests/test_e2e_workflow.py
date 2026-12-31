@@ -16,6 +16,8 @@ from agents import critic as CR
 from agents import definition_alternatives as DA
 from agents import element_extraction as EX
 from agents import element_naming as NM
+from agents import grounding_verifier as GV
+from agents import knowledge_research as KR
 from agents import specification as SP
 from evaluation.experiments.agent_experiment import synthetic_environment
 from graphs.drafting import e2e_checks as C
@@ -77,6 +79,18 @@ def responder(critic_overall="pass"):
                                "excluded_prior_art": ["metal braket", "kauçuk takoz", "yay paketi", "sabitleme cıvatası"]}, ensure_ascii=False)
         if pv == NM.PROMPT_VERSION:
             return NAMING_RESPONSE
+        if pv == KR.PROMPT_VERSION:
+            user = messages[-1].content
+            ids = [i for i, *_ in ELEMENTS if f'"element_id":"{i}"' in user]
+            return json.dumps({"elements": [{"element_id": i, "general_principles": [
+                {"principle": "Genel işlev.", "sources": ["sdef_001"], "applies": True, "applicability_evidence": "ekipmanın oturduğu", "reason": "x"}],
+                "historical_specific": [{"detail": "3 mm alüminyum", "source": "sdef_002"}], "case_facts": []} for i in ids]}, ensure_ascii=False)
+        if pv == GV.PROMPT_VERSION:
+            user = messages[-1].content
+            items = json.loads(user.split("ITEMS:\n", 1)[1])
+            return json.dumps({"items": [{"item_id": it["item_id"], "statements": [
+                {"statement": "montaj", "status": "supported", "source_quote": "taşıyıcı plaka", "historical_quote": None, "reason": "x"}]}
+                for it in items]}, ensure_ascii=False)
         if pv == DA.PROMPT_VERSION:
             user = messages[-1].content
             ids = [i for i, *_ in ELEMENTS if f'"element_id":"{i}"' in user]
@@ -107,7 +121,8 @@ def make(tmp_path, *, critic="pass", element_policy="auto", selection_policy="ai
 def test_full_workflow_auto_policies(tmp_path):
     graph, llm = make(tmp_path)
     state = graph.invoke({"case_id": CASE}, {"configurable": {"thread_id": "t"}})
-    assert [c["agent"] for c in state["calls"]] == ["element_extraction", "element_naming", "definition_alternatives", "claims_generation", "specification_generation", "critic"]
+    assert [c["agent"] for c in state["calls"]] == ["element_extraction", "element_naming", "knowledge_research", "definition_alternatives", "grounding_verifier_definitions",
+                                                    "claims_generation", "grounding_verifier_claims", "specification_generation", "critic"]
     assert state["element_review"]["reviewer"] == AUTO_LABEL and state["element_review"]["rejected"] == ["E5"]  # functional, no evidence
     assert [d["element_id"] for d in state["definitions"]["definitions"]] == ["E1", "E2", "E3", "E4"]  # definitions only for approved
     assert state["definition_selection"]["reviewer"] == AI_LABEL and {s["definition_id"] for s in state["selected_definitions"]} == {"D3"}
@@ -130,14 +145,14 @@ def test_cache_reuses_model_outputs(tmp_path):
     n = len(llm.calls)
     graph2, llm2 = make(tmp_path)
     state = graph2.invoke({"case_id": CASE}, {"configurable": {"thread_id": "b"}})
-    assert n == 6 and len(llm2.calls) == 0 and all(c["cache_hit"] for c in state["calls"])
+    assert n == 9 and len(llm2.calls) == 0 and all(c["cache_hit"] for c in state["calls"])
 
 
 def test_critic_revision_runs_once(tmp_path):
     graph, llm = make(tmp_path, critic="revise")
     state = graph.invoke({"case_id": CASE}, {"configurable": {"thread_id": "t"}})
     agents = [c["agent"] for c in state["calls"]]
-    assert agents[-2:] == ["claims_revision", "specification_revision"] and agents.count("critic") == 1
+    assert agents[-3:] == ["claims_revision", "specification_revision", "grounding_verifier_claims"] and agents.count("critic") == 1
     assert state["revision"]["iteration"] == 1 and state["final"]["revised"]
 
 
@@ -282,3 +297,40 @@ def test_human_name_selection_records_source(tmp_path):
     names = st["element_review"]["names"]
     assert names["E1"]["name_source"] == "suggestion:historical" and names["E2"]["name_source"] == "source_name"
     assert names["E3"] == {"approved_name": "durdurma pimi", "name_source": "reviewer_custom"} and st["element_review"]["reviewer"] == "test_user"
+
+
+def test_sqlite_checkpoint_survives_process_restart(tmp_path):
+    """Interrupted approval session: the graph object and DB connection are discarded (as in a backend restart) and rebuilt
+    from the SQLite file; the pending checkpoint is found and resuming completes the run."""
+    import sqlite3
+
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    db = tmp_path / "checkpoints.sqlite"
+
+    def build():
+        corpus, source = synthetic_environment()
+        llm = DeterministicFakeChatModel(responder=responder("pass"), calls=[])
+        cfg = E2EConfig(model_id="fake/deterministic-v1", retrieval_method="R5_lexical_fusion", element_policy="interrupt", selection_policy="interrupt")
+        conn = sqlite3.connect(str(db), check_same_thread=False)
+        saver = SqliteSaver(conn)
+        saver.setup()
+        deps = E2EDeps(llm=llm, kb_index=KnowledgeBaseIndex(corpus), case_source=source, cache=ResponseCache(tmp_path / "cache", enabled=False))
+        return build_e2e_graph(cfg, deps, checkpointer=saver), conn, llm
+
+    conf = {"configurable": {"thread_id": "restart"}}
+    g1, conn1, _ = build()
+    g1.invoke({"case_id": CASE}, conf)
+    assert g1.get_state(conf).tasks[0].interrupts[0].value["stage"] == "element_approval"
+    conn1.close()
+    del g1
+
+    g2, conn2, llm2 = build()
+    snap = g2.get_state(conf)
+    assert snap.values["extraction"]["elements"] and snap.tasks[0].interrupts[0].value["stage"] == "element_approval"
+    g2.invoke(Command(resume={"approved": ["E1", "E2", "E3", "E4"], "reviewer": "test_user"}), conf)
+    assert g2.get_state(conf).tasks[0].interrupts[0].value["stage"] == "definition_selection"
+    assert not any((c["metadata"] or {}).get("prompt_version") == EX.PROMPT_VERSION for c in llm2.calls)  # extraction was not repeated
+    state = g2.invoke(Command(resume={"choices": {}, "reviewer": "test_user"}), conf)
+    assert state["final"]["status"] in ("draft_for_review", "needs_review") and state["element_review"]["reviewer"] == "test_user"
+    conn2.close()
