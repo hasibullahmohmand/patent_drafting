@@ -722,12 +722,12 @@ class TestPhase41KnowledgeAggregation(unittest.TestCase):
             self.assertNotIn("recall", em)
             self.assertNotIn("f1", em)
 
-            # Verify Stages 10–11 enabled while 12–13 stay planned/disabled
+            # Verify Stages 10, 11, and 13 enabled while 12 stays planned/disabled
             stage_map = {s["id"]: s["implemented"] for s in WORKFLOW_STAGES}
             self.assertTrue(stage_map[10])
             self.assertTrue(stage_map[11])
             self.assertFalse(stage_map[12])
-            self.assertFalse(stage_map[13])
+            self.assertTrue(stage_map[13])
 
             # Policy derivation for top_3
             derived = select_historical_definitions_for_policy(

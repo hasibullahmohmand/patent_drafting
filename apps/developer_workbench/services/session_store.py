@@ -530,3 +530,82 @@ def export_rankings_csv(rows: Sequence[Mapping[str, Any]]) -> str:
         }
         writer.writerow(flat)
     return "\ufeff" + buf.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Phase 5 Claim Generation (İstemler) Atomic Persistence Helpers
+# ---------------------------------------------------------------------------
+
+def _claim_base_dir(session_id: str, state_dir: Path | str = DEFAULT_STATE_STORE_DIR) -> Path:
+    return Path(state_dir) / _safe_filename(session_id) / "claim_generation"
+
+
+def save_claim_generation_artifacts(
+    session_id: str,
+    *,
+    input_snapshot: Mapping[str, Any] | None = None,
+    feature_analysis: Mapping[str, Any] | None = None,
+    claim_plan: Mapping[str, Any] | None = None,
+    dependency_graph: Mapping[str, Any] | None = None,
+    generation_result: Mapping[str, Any] | None = None,
+    validation_report: Mapping[str, Any] | None = None,
+    review_decisions: Sequence[Mapping[str, Any]] | None = None,
+    istemler_text: str | None = None,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    """Atomically persist Phase 5 intermediate and final outputs."""
+    base = _claim_base_dir(session_id, state_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    mapping: tuple[tuple[str, Any], ...] = (
+        ("input_snapshot.json", input_snapshot),
+        ("feature_analysis.json", feature_analysis),
+        ("claim_plan.json", claim_plan),
+        ("dependency_graph.json", dependency_graph),
+        ("generation_result.json", generation_result),
+        ("validation_report.json", validation_report),
+        ("review_decisions.json", list(review_decisions) if review_decisions is not None else None),
+    )
+    for fname, payload in mapping:
+        if payload is not None:
+            _write_json_atomic(base / fname, payload)
+    if istemler_text is not None:
+        txt_path = base / "istemler.txt"
+        tmp = txt_path.with_suffix(".txt.tmp")
+        tmp.write_text(istemler_text, encoding="utf-8")
+        tmp.replace(txt_path)
+    return base
+
+
+def load_claim_generation_artifacts(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, Any]:
+    """Load persisted Phase 5 artifacts for a session without modifying Phase 4.5 files."""
+    base = _claim_base_dir(session_id, state_dir)
+    if not base.is_dir():
+        return {}
+    out: dict[str, Any] = {}
+    for key, fname in (
+        ("input_snapshot", "input_snapshot.json"),
+        ("feature_analysis", "feature_analysis.json"),
+        ("claim_plan", "claim_plan.json"),
+        ("dependency_graph", "dependency_graph.json"),
+        ("generation_result", "generation_result.json"),
+        ("validation_report", "validation_report.json"),
+        ("review_decisions", "review_decisions.json"),
+    ):
+        p = base / fname
+        if p.is_file():
+            try:
+                out[key] = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+    txt_p = base / "istemler.txt"
+    if txt_p.is_file():
+        try:
+            out["istemler_text"] = txt_p.read_text(encoding="utf-8")
+        except Exception:
+            pass
+    return out
+

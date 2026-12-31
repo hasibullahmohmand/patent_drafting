@@ -24,6 +24,7 @@ from apps.developer_workbench.components.workflow_nav import render_workflow_sid
 from apps.developer_workbench.pages.architecture_explorer_view import render_architecture_explorer_page
 from apps.developer_workbench.pages.automated_tanim_view import render_automated_tanim_page
 from apps.developer_workbench.pages.benchmark_lab_view import render_benchmark_lab_page
+from apps.developer_workbench.pages.claim_generation_view import render_claim_generation_page
 from apps.developer_workbench.pages.database_explorer_view import render_db_explorer_page
 from apps.developer_workbench.pages.element_retrieval_view import render_element_retrieval_page
 from apps.developer_workbench.pages.extraction_view import render_extraction_page
@@ -68,6 +69,8 @@ def _render_workflow_main(session: WorkbenchSession) -> None:
         render_knowledge_aggregation_page(session)
     elif stage == 11:
         render_tanim_generation_page(session)
+    elif stage == 13:
+        render_claim_generation_page(session)
     else:
         meta = next((s for s in WORKFLOW_STAGES if s["id"] == stage), {})
         st.info(f"**{meta.get('label', f'Stage {stage}')}** is planned for a future phase (`{meta.get('stub_path', 'TBD')}`).")

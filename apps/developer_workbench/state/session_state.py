@@ -25,7 +25,7 @@ WORKFLOW_STAGES: tuple[dict[str, Any], ...] = (
     {"id": 10, "key": "knowledge_aggregation", "label": "Knowledge Aggregation (Optional / Research)", "implemented": True},
     {"id": 11, "key": "tanim_generation", "label": "Tanım Generation", "implemented": True},
     {"id": 12, "key": "tanim_evaluation", "label": "Tanım Evaluation", "implemented": False, "stub_path": "packages/agents/critic.py"},
-    {"id": 13, "key": "istem_generation", "label": "İstem Generation", "implemented": False, "stub_path": "packages/agents/claims.py"},
+    {"id": 13, "key": "istem_generation", "label": "İstem Generation", "implemented": True},
 )
 
 
@@ -117,6 +117,18 @@ class WorkbenchSession:
     tanim_review_decisions_by_id: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     approved_tanims_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
     approved_tanim_history_by_id: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+
+    # Stage 13: Phase 5 Evidence-Grounded Turkish Patent Claim Generation (İstemler)
+    claim_generation_config: dict[str, Any] = field(default_factory=dict)
+    claim_input_snapshot: dict[str, Any] | None = None
+    claim_feature_analysis: dict[str, Any] | None = None
+    claim_plan: dict[str, Any] | None = None
+    claim_dependency_graph: dict[str, Any] | None = None
+    claim_generation_result: dict[str, Any] | None = None
+    claim_validation_result: dict[str, Any] | None = None
+    claim_review_decisions: list[dict[str, Any]] = field(default_factory=list)
+    claim_generation_signature: str | None = None
+    approved_claim_set: dict[str, Any] | None = None
 
     # Immutable extraction attempts, semantic evaluation & Phase 4.5 automated workflow
     active_extraction_attempt_id: str | None = None
@@ -828,6 +840,22 @@ class WorkbenchSession:
             tg_status = self.compute_per_element_tanim_status()
             if any(info["is_stale"] for info in tg_status.values()):
                 stale[11] = True
+        if self.claim_generation_result is not None and self.claim_generation_signature:
+            current_claim_sig = hash_signature(
+                {
+                    "approved_elements": [(e.get("element_id"), e.get("canonical_name")) for e in self.approved_elements],
+                    "approved_tanims": {
+                        k: (v.get("final_approved_tanim"), v.get("needs_renewed_review"))
+                        for k, v in sorted(self.approved_tanims_by_id.items())
+                    },
+                    "ref_mappings": {
+                        k: (v.get("reference_number"), v.get("status"))
+                        for k, v in sorted(self.unsur_reference_mappings_by_id.items())
+                    },
+                }
+            )
+            if current_claim_sig != self.claim_generation_signature:
+                stale[13] = True
         return stale
 
     def stage_statuses(self) -> dict[int, str]:
@@ -847,6 +875,7 @@ class WorkbenchSession:
             ),
             10: bool(self.knowledge_packets_by_id),
             11: bool(self.generated_tanims_by_id or self.approved_tanims_by_id),
+            13: bool(self.claim_generation_result),
         }
         for spec in WORKFLOW_STAGES:
             sid = int(spec["id"])
@@ -914,6 +943,16 @@ class WorkbenchSession:
             "tanim_review_decisions_by_id": self.tanim_review_decisions_by_id,
             "approved_tanims_by_id": self.approved_tanims_by_id,
             "approved_tanim_history_by_id": self.approved_tanim_history_by_id,
+            "claim_generation_config": self.claim_generation_config,
+            "claim_input_snapshot": self.claim_input_snapshot,
+            "claim_feature_analysis": self.claim_feature_analysis,
+            "claim_plan": self.claim_plan,
+            "claim_dependency_graph": self.claim_dependency_graph,
+            "claim_generation_result": self.claim_generation_result,
+            "claim_validation_result": self.claim_validation_result,
+            "claim_review_decisions": self.claim_review_decisions,
+            "claim_generation_signature": self.claim_generation_signature,
+            "approved_claim_set": self.approved_claim_set,
             "active_extraction_attempt_id": self.active_extraction_attempt_id,
             "extraction_attempt_ids": self.extraction_attempt_ids,
             "active_semantic_evaluation": self.active_semantic_evaluation,
@@ -978,6 +1017,16 @@ class WorkbenchSession:
             tanim_review_decisions_by_id=dict(data.get("tanim_review_decisions_by_id") or {}),
             approved_tanims_by_id=dict(data.get("approved_tanims_by_id") or {}),
             approved_tanim_history_by_id=dict(data.get("approved_tanim_history_by_id") or {}),
+            claim_generation_config=dict(data.get("claim_generation_config") or {}),
+            claim_input_snapshot=data.get("claim_input_snapshot"),
+            claim_feature_analysis=data.get("claim_feature_analysis"),
+            claim_plan=data.get("claim_plan"),
+            claim_dependency_graph=data.get("claim_dependency_graph"),
+            claim_generation_result=data.get("claim_generation_result"),
+            claim_validation_result=data.get("claim_validation_result"),
+            claim_review_decisions=list(data.get("claim_review_decisions") or []),
+            claim_generation_signature=data.get("claim_generation_signature"),
+            approved_claim_set=data.get("approved_claim_set"),
             active_extraction_attempt_id=data.get("active_extraction_attempt_id"),
             extraction_attempt_ids=list(data.get("extraction_attempt_ids") or []),
             active_semantic_evaluation=data.get("active_semantic_evaluation"),

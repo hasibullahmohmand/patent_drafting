@@ -1010,11 +1010,11 @@ class Phase43TanimGenerationTests(unittest.TestCase):
         self.assertIn("E02", load_session_case_specific_adaptations(self.session.session_id, state_dir=state_dir))
         self.assertIn("E02", load_session_generated_tanims(self.session.session_id, state_dir=state_dir))
 
-        # Workbench Stage 11 enabled, 12-13 planned; Prompt Studio lists new prompts; catalog verifies files
+        # Workbench Stages 11 and 13 enabled, 12 planned; Prompt Studio lists new prompts; catalog verifies files
         stage_map = {s["id"]: s["implemented"] for s in WORKFLOW_STAGES}
         self.assertTrue(stage_map[11])
         self.assertFalse(stage_map[12])
-        self.assertFalse(stage_map[13])
+        self.assertTrue(stage_map[13])
         prompt_names = {p["name"] for p in list_all_registered_prompts()}
         self.assertTrue({"historical_general_definition", "case_specific_adaptation", "tanim_generation"} <= prompt_names)
         catalog = {n["node_id"]: n for n in resolve_catalog_with_disk_check()}
