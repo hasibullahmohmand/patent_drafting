@@ -12,6 +12,13 @@ from packages.domain.elements import (
     TechnicalFact,
     TechnicalRelation,
 )
+from packages.domain.embedding_storage import (
+    EmbeddingModelIdentity,
+    EmbeddingRecord,
+    RepresentationEmbedding,
+    StoredEmbeddingModel,
+    StoredEmbeddingRecord,
+)
 from packages.domain.enums import (
     BM25Method,
     ConflictType,
@@ -71,6 +78,8 @@ __all__ = [
     "CorporateDefinition",
     "CorporatePatentContext",
     "DomainModel",
+    "EmbeddingModelIdentity",
+    "EmbeddingRecord",
     "Evidence",
     "EvidenceType",
     "InformationPriority",
@@ -81,6 +90,7 @@ __all__ = [
     "LocalizationStatus",
     "MissingInformation",
     "RelationType",
+    "RepresentationEmbedding",
     "RetrievalMethod",
     "SearchQuery",
     "SearchRepresentation",
@@ -88,6 +98,8 @@ __all__ = [
     "SourceDocument",
     "SourceReference",
     "SourceType",
+    "StoredEmbeddingModel",
+    "StoredEmbeddingRecord",
     "TechnicalConflict",
     "TechnicalElement",
     "TechnicalFact",

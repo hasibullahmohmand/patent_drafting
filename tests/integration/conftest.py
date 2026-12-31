@@ -31,6 +31,12 @@ from packages.ingestion.normalization import NormalizationService
 
 
 @pytest.fixture
+def asks_questions(monkeypatch):
+    """Turn on the optional gap questions, which are off for the real process."""
+    monkeypatch.setenv("PATENT_ASK_MISSING_INFORMATION", "1")
+
+
+@pytest.fixture
 def database_settings():
     if os.getenv("RUN_POSTGRES_TESTS") != "1":
         pytest.skip("PostgreSQL integration tests are disabled.")

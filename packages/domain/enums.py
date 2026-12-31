@@ -3,14 +3,46 @@
 from enum import StrEnum
 
 
-class SourceType(StrEnum):
-    """Type of source containing technical information."""
+class DocumentRole(StrEnum):
+    """Meeting-aligned semantic role of an uploaded project document."""
 
-    DOCUMENT = "document"  # Buluş bildirim formu veya teknik doküman
-    TECHNICAL_DRAWING = "technical_drawing"  # CAD çıktısı ve#ya teknik çizim
+    RESEARCH_REPORT = "research_report"
+    INVENTION_DISCLOSURE = "invention_disclosure"
+    INVENTOR_QA = "inventor_qa"
+    TECHNICAL_DRAWING = "technical_drawing"
+    PRIOR_ART_REFERENCE = "prior_art_reference"
+    REFERENCE_SPECIFICATION = "reference_specification"
+    EXPERT_STATEMENT = "expert_statement"
+
+
+class SourceType(StrEnum):
+    """Type of source containing technical information (legacy + semantic roles)."""
+
+    DOCUMENT = "document"  # Legacy general document
+    TECHNICAL_DRAWING = "technical_drawing"  # CAD çıktısı ve/veya teknik çizim
     IMAGE = "image"  # Buluşa ait fotoğraf
-    USER_INPUT = "user_input"  # buluşçunun veridği cevap
+    USER_INPUT = "user_input"  # Buluşçunun verdiği cevap
     CORPORATE_RECORD = "corporate_record"  # TUSAŞ kurumsal patent veritabanı
+    RESEARCH_REPORT = "research_report"  # Uzman Araştırma Raporu
+    INVENTION_DISCLOSURE = "invention_disclosure"  # Buluş Bildirim Formu (BBF)
+    INVENTOR_QA = "inventor_qa"  # Uzman-Buluşçu Soru-Cevap belgesi
+    PRIOR_ART_REFERENCE = "prior_art_reference"  # Önceki teknik referansı
+    REFERENCE_SPECIFICATION = "reference_specification"  # Referans tarifname
+    EXPERT_STATEMENT = "expert_statement"  # Uzman beyanı
+
+
+INVENTION_EXTRACTION_ROLES: frozenset[str] = frozenset(
+    {
+        DocumentRole.RESEARCH_REPORT.value,
+        DocumentRole.INVENTION_DISCLOSURE.value,
+        DocumentRole.INVENTOR_QA.value,
+        DocumentRole.TECHNICAL_DRAWING.value,
+        DocumentRole.EXPERT_STATEMENT.value,
+        SourceType.DOCUMENT.value,
+        SourceType.IMAGE.value,
+        SourceType.USER_INPUT.value,
+    }
+)
 
 
 class EvidenceType(StrEnum):

@@ -107,3 +107,84 @@ def validate_approved_bge_artifact(path: Path) -> str:
         raise ModelError("BGE-M3 artifact identity is not approved.")
 
     return fingerprint
+
+
+QWEN3_MODEL_ID = "Qwen/Qwen3-Embedding-0.6B"
+QWEN3_REVISION = "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+QWEN3_SOURCE_SHA256 = "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"
+QWEN3_REQUIRED_FILES = frozenset(
+    {
+        "config.json",
+        "model.safetensors",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json",
+        "merges.txt",
+        "1_Pooling/config.json",
+    }
+)
+QWEN3_APPROVED_ARTIFACT_SHA256 = (
+    "61c0451910b6d926e1359f5f462597f6b48e8e3d9d81464cc17551749f3fdf3c"
+)
+
+
+def validate_qwen3_artifact(path: Path) -> str:
+    """Validate local Qwen3-Embedding-0.6B runtime files and return manifest SHA-256."""
+    try:
+        root = path.resolve(strict=True)
+        manifest_path = root / "manifest.json"
+        if manifest_path.is_symlink():
+            raise ValueError("Unexpected manifest symlink.")
+
+        manifest_bytes = manifest_path.read_bytes()
+        manifest = json.loads(manifest_bytes)
+
+        if manifest["model_id"] != QWEN3_MODEL_ID:
+            raise ValueError("Model identity mismatch.")
+        if manifest["revision"] != QWEN3_REVISION:
+            raise ValueError("Revision mismatch.")
+        if manifest["conversion_version"] != "1":
+            raise ValueError("Unsupported conversion version.")
+        if manifest["source_weights"]["sha256"] != QWEN3_SOURCE_SHA256:
+            raise ValueError("Source weights SHA-256 mismatch.")
+
+        files = manifest["runtime_files"]
+        if set(files) != QWEN3_REQUIRED_FILES:
+            raise ValueError("Unexpected manifest file inventory.")
+
+        actual_files = {
+            file.relative_to(root).as_posix() for file in root.rglob("*") if file.is_file()
+        }
+        if actual_files != QWEN3_REQUIRED_FILES | {"manifest.json"}:
+            raise ValueError("Unexpected runtime file inventory.")
+
+        for name, metadata in files.items():
+            file = root / name
+            if file.is_symlink() or not file.resolve().is_relative_to(root):
+                raise ValueError("Unsafe artifact path.")
+            if file.stat().st_size != metadata["size_bytes"]:
+                raise ValueError("Artifact size mismatch.")
+            if sha256_file(file) != metadata["sha256"]:
+                raise ValueError("Artifact hash mismatch.")
+
+        config = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        pooling = json.loads((root / "1_Pooling/config.json").read_text(encoding="utf-8"))
+
+        if config.get("model_type") != "qwen3":
+            raise ValueError("Unexpected architecture.")
+        if config.get("hidden_size") != 1024:
+            raise ValueError("Unexpected embedding dimension.")
+        if pooling.get("pooling_mode_lasttoken") is not True:
+            raise ValueError("Unexpected pooling mode.")
+
+        return hashlib.sha256(manifest_bytes).hexdigest()
+    except Exception:
+        raise ModelError("Qwen3-Embedding-0.6B artifact validation failed.") from None
+
+
+def validate_approved_qwen3_artifact(path: Path) -> str:
+    """Require integrity and explicitly approved Qwen3-Embedding-0.6B manifest digest."""
+    fingerprint = validate_qwen3_artifact(path)
+    if fingerprint != QWEN3_APPROVED_ARTIFACT_SHA256:
+        raise ModelError("Qwen3-Embedding-0.6B artifact identity is not approved.")
+    return fingerprint

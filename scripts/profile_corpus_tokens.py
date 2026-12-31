@@ -8,21 +8,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from patent_api.config import load_database_settings
+from patent_api.embedding_cli import DEFAULT_EMBEDDING_MODEL, create_embedding_provider
 from patent_api.repositories.source_unit_of_work import (
     PostgresSourceUnitOfWorkFactory,
 )
 
 from packages.domain.enums import SearchRepresentationType
-from packages.models.providers.bge_m3 import (
-    BgeM3EmbeddingProvider,
-    create_bge_config,
-)
 
 ROOT = Path(__file__).resolve().parents[1]
-
-ARTIFACT_PATH = (
-    ROOT / "storage/models/bge-m3" / "5617a9f61b028005a4858fdac845db406aefb181" / "runtime"
-)
 
 OUTPUT_DIR = ROOT / "storage/models/profiles"
 
@@ -128,17 +121,15 @@ def main():
         required=True,
     )
 
+    parser.add_argument("--model", default=DEFAULT_EMBEDDING_MODEL)
+
     args = parser.parse_args()
 
     if args.import_id <= 0:
         parser.error("Import ID must be positive.")
 
-    config = create_bge_config()
-
-    provider = BgeM3EmbeddingProvider(
-        config,
-        ARTIFACT_PATH,
-    )
+    provider = create_embedding_provider(model=args.model)
+    config = provider.config
 
     settings = load_database_settings(ROOT / ".env")
 
@@ -182,6 +173,7 @@ def main():
         "normalization_version": "1",
         "quality_rule_version": "1",
         "context_version": "1",
+        "model_id": config.model_id,
         "config_fingerprint": config.fingerprint,
         "artifact_fingerprint": provider.artifact_fingerprint,
         "representations": results,

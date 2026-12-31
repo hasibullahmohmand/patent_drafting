@@ -6,9 +6,12 @@ description = "FastAPI backend for the patent drafting system"
 requires-python = ">=3.12,<3.13"
 
 dependencies = [
+    "fastapi>=0.115,<1",
     "patent-core",
     "psycopg[binary]>=3.2,<4",
     "python-dotenv>=1,<2",
+    "python-multipart>=0.0.12,<1",
+    "uvicorn[standard]>=0.32,<1",
 ]
 
 [tool.uv.sources]

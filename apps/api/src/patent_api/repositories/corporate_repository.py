@@ -909,7 +909,13 @@ class PostgresCorporateKnowledgeRepository:
 
             existing_row = self._connection.execute(
                 """
-                SELECT *
+                SELECT
+                    id,
+                    definition_id,
+                    representation_type,
+                    representation_version,
+                    search_text,
+                    representation_hash
                 FROM corporate.search_representations
                 WHERE definition_id = %s
                     AND representation_type = %s
@@ -946,7 +952,13 @@ class PostgresCorporateKnowledgeRepository:
 
         row = self._connection.execute(
             """
-            SELECT *
+            SELECT
+                id,
+                definition_id,
+                representation_type,
+                representation_version,
+                search_text,
+                representation_hash
             FROM corporate.search_representations
             WHERE id = %s
             """,
@@ -1062,7 +1074,9 @@ class PostgresCorporateKnowledgeRepository:
         )
 
         query = (
-            "SELECT sr.* "
+            "SELECT sr.id, sr.definition_id, "
+            "sr.representation_type, sr.representation_version, "
+            "sr.search_text, sr.representation_hash "
             + filters
             + """
                 AND sr.id > %s

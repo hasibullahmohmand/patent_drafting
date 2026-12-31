@@ -1,0 +1,672 @@
+{
+  "document_label": "synthetic_aerospace_thermal_valve_disclosure.md",
+  "document_sha256": "a7190e996ae5f9747c0e8363f9f64fe5a1e096a68f656cc4c80f1f98b16ffd80",
+  "is_synthetic_document": true,
+  "llm_comparison": [
+    {
+      "claim_grounding_rate": 1.0,
+      "completion_tokens": 0,
+      "element_f1": null,
+      "element_precision": null,
+      "element_recall": null,
+      "evidence_correctness": 1.0,
+      "is_mock": true,
+      "latency_ms": 48.82,
+      "locality": "mock",
+      "model_config": {
+        "mode": "deterministic_mock",
+        "temperature": 0.0
+      },
+      "model_id": "mock-span-extractor-v1",
+      "model_revision": "deterministic-local-mock",
+      "notes": "Operational mock execution only; NOT a real LLM quality score. Gold labels required for extraction/relation P/R/F1.",
+      "prompt_tokens": 0,
+      "provider_id": "mock-llm",
+      "provider_key": "mock",
+      "relation_f1": null,
+      "relation_precision": null,
+      "relation_recall": null,
+      "specification_consistency_passed": true,
+      "status": "PASS",
+      "total_tokens": 0,
+      "unsupported_technical_assertion_rate": 0.0
+    },
+    {
+      "claim_grounding_rate": null,
+      "completion_tokens": null,
+      "element_f1": null,
+      "element_precision": null,
+      "element_recall": null,
+      "evidence_correctness": null,
+      "is_mock": false,
+      "latency_ms": null,
+      "locality": "external_api",
+      "model_config": {
+        "api_key_configured": false
+      },
+      "model_id": "gpt-4o",
+      "model_revision": null,
+      "notes": "BLOCKED: OPENAI_API_KEY not set in environment. Only synthetic/permitted data may be sent once configured.",
+      "prompt_tokens": null,
+      "provider_id": "openai",
+      "provider_key": "openai",
+      "relation_f1": null,
+      "relation_precision": null,
+      "relation_recall": null,
+      "specification_consistency_passed": null,
+      "status": "BLOCKED",
+      "total_tokens": null,
+      "unsupported_technical_assertion_rate": null
+    },
+    {
+      "claim_grounding_rate": null,
+      "completion_tokens": null,
+      "element_f1": null,
+      "element_precision": null,
+      "element_recall": null,
+      "evidence_correctness": null,
+      "is_mock": false,
+      "latency_ms": null,
+      "locality": "external_api",
+      "model_config": {
+        "api_key_configured": false
+      },
+      "model_id": "claude-3-5-sonnet-latest",
+      "model_revision": null,
+      "notes": "BLOCKED: ANTHROPIC_API_KEY not set in environment. Only synthetic/permitted data may be sent once configured.",
+      "prompt_tokens": null,
+      "provider_id": "anthropic",
+      "provider_key": "anthropic",
+      "relation_f1": null,
+      "relation_precision": null,
+      "relation_recall": null,
+      "specification_consistency_passed": null,
+      "status": "BLOCKED",
+      "total_tokens": null,
+      "unsupported_technical_assertion_rate": null
+    },
+    {
+      "claim_grounding_rate": null,
+      "completion_tokens": null,
+      "element_f1": null,
+      "element_precision": null,
+      "element_recall": null,
+      "evidence_correctness": null,
+      "is_mock": false,
+      "latency_ms": null,
+      "locality": "local",
+      "model_config": {
+        "base_url_configured": false
+      },
+      "model_id": "unconfigured-local-llm",
+      "model_revision": null,
+      "notes": "BLOCKED: LOCAL_LLM_BASE_URL not configured (no running local vLLM/Ollama/llama.cpp server detected).",
+      "prompt_tokens": null,
+      "provider_id": "local_openai",
+      "provider_key": "local_openai",
+      "relation_f1": null,
+      "relation_precision": null,
+      "relation_recall": null,
+      "specification_consistency_passed": null,
+      "status": "BLOCKED",
+      "total_tokens": null,
+      "unsupported_technical_assertion_rate": null
+    }
+  ],
+  "pilot_stages": [
+    {
+      "details": {
+        "file_sha256": "a7190e996ae5f9747c0e8363f9f64fe5a1e096a68f656cc4c80f1f98b16ffd80",
+        "source_id": "PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1",
+        "source_version": 1,
+        "span_count": 7
+      },
+      "latency_ms": 45.3,
+      "name": "Belge kaydı ve parsing",
+      "stage_number": 1,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "all_have_excerpt_sha256": true,
+        "sample_span_ids": [
+          "PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:1",
+          "PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:2",
+          "PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:3",
+          "PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:4",
+          "PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:5"
+        ]
+      },
+      "name": "Kaynak ve span kimliklerinin oluşturulması",
+      "stage_number": 2,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "element_count": 4,
+        "is_mock_llm": true,
+        "llm_model_id": "mock-span-extractor-v1",
+        "llm_provider": "mock",
+        "note": "Executed with deterministic MockLLMProvider (no external API key).",
+        "proposition_count": 1
+      },
+      "is_mock": true,
+      "latency_ms": 48.82,
+      "name": "Teknik bilgi çıkarımı",
+      "stage_number": 3,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "elements": [
+          {
+            "canonical_name": "Gövde",
+            "category": "housing",
+            "element_id": "el-g_vde-10",
+            "evidence_sources": [
+              "v1|PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:4|sha256:c8753d7f0307ebd7|para:4"
+            ],
+            "reference_numbers": [
+              "10"
+            ],
+            "technical_function": "- **Gövde (10):** Alüminyum alaşımdan üretilmiş olup, giriş portu ve çıkış portu arasında ana akış kanalını barındırır.",
+            "typed_property_count": 0
+          },
+          {
+            "canonical_name": "Sensörü",
+            "category": "sensor",
+            "element_id": "el-sens_r-20",
+            "evidence_sources": [
+              "v1|PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:5|sha256:db23d520b309b44d|para:5"
+            ],
+            "reference_numbers": [
+              "20"
+            ],
+            "technical_function": "1. Sıcaklık sensörü (20) akışkanın anlık sıcaklığını ölçer ve kontrol ünitesine (50) iletir.",
+            "typed_property_count": 0
+          },
+          {
+            "canonical_name": "Ünitesine",
+            "category": "general_component",
+            "element_id": "el-nitesine-50",
+            "evidence_sources": [
+              "v1|PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:5|sha256:db23d520b309b44d|para:5"
+            ],
+            "reference_numbers": [
+              "50"
+            ],
+            "technical_function": "1. Sıcaklık sensörü (20) akışkanın anlık sıcaklığını ölçer ve kontrol ünitesine (50) iletir.",
+            "typed_property_count": 0
+          },
+          {
+            "canonical_name": "Mekanizması",
+            "category": "general_component",
+            "element_id": "el-mekanizmas-60",
+            "evidence_sources": [
+              "v1|PRJ-PILOT-89C9FDD8-src-a7190e996ae5-v1:para:6|sha256:c3133914c95e17bd|para:6"
+            ],
+            "reference_numbers": [
+              "60"
+            ],
+            "technical_function": "Alternatif bir uygulamada tahrik mekanizması (60) elektromanyetik bobin yerine piezoelektrik eyleyici olarak gerçekleşti",
+            "typed_property_count": 0
+          }
+        ]
+      },
+      "name": "Universal Element Model oluşturulması",
+      "stage_number": 4,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "propositions": [
+          {
+            "evidence_count": 1,
+            "object": "Sensörü",
+            "predicate": "etkileşir",
+            "proposition_id": "prop-rel-1",
+            "subject": "el-g_vde-10",
+            "target": "el-sens_r-20"
+          }
+        ]
+      },
+      "name": "Qualified Technical Propositions oluşturulması",
+      "stage_number": 5,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "has_blocking_gaps": false,
+        "question_count": 5,
+        "questions": [
+          {
+            "priority": "medium",
+            "prompt": "Buluşun genel çalışma prensibini ve temel süreç adımlarını kısaca açıklar mısınız?",
+            "question_key": "q:operating_principle",
+            "related_element_id": null
+          },
+          {
+            "priority": "low",
+            "prompt": "'Gövde' (el-g_vde-10) için belirtilmesi gereken yapısal, malzeme, boyut veya çalışma koşulu özelliği var mı?",
+            "question_key": "q:props:el-g_vde-10",
+            "related_element_id": null
+          },
+          {
+            "priority": "low",
+            "prompt": "'Mekanizması' (el-mekanizmas-60) için belirtilmesi gereken yapısal, malzeme, boyut veya çalışma koşulu özelliği var mı?",
+            "question_key": "q:props:el-mekanizmas-60",
+            "related_element_id": null
+          },
+          {
+            "priority": "low",
+            "prompt": "'Ünitesine' (el-nitesine-50) için belirtilmesi gereken yapısal, malzeme, boyut veya çalışma koşulu özelliği var mı?",
+            "question_key": "q:props:el-nitesine-50",
+            "related_element_id": null
+          },
+          {
+            "priority": "low",
+            "prompt": "'Sensörü' (el-sens_r-20) için belirtilmesi gereken yapısal, malzeme, boyut veya çalışma koşulu özelliği var mı?",
+            "question_key": "q:props:el-sens_r-20",
+            "related_element_id": null
+          }
+        ],
+        "reconciliation_issues": []
+      },
+      "name": "Eksik bilgi ve çelişki tespiti",
+      "stage_number": 6,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "answered_in_pilot": 0,
+        "note": "Q&A persistence & versioned answer mechanics verified; actual technical answers require patent expert confirmation.",
+        "requires_real_expert_review": true
+      },
+      "name": "Uzman soru-cevap mekanizması",
+      "stage_number": 7,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "A": {
+          "corpus_fingerprint": "624b8fb174f8813b4538614d941563e8fa68b61ebdbb480e9e3d74dc69a11caf",
+          "element_id": "el-g_vde-10",
+          "elements_retrieved": 4,
+          "hit_count": 5,
+          "method": "hybrid_bm25_bge_m3_rrf",
+          "top_3": [
+            {
+              "definition_id": 7361,
+              "definition_text": "",
+              "dense_similarity": 0.6606467568488874,
+              "element_name": "kılavuz plakası",
+              "excel_row": 7324,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.027346637102734665,
+              "lexical_score": 4.8762054443359375,
+              "patent_title": "Faydalı Yük Bırakma Mekanizması",
+              "suitability_band": null
+            },
+            {
+              "definition_id": 8079,
+              "definition_text": "",
+              "dense_similarity": 0.6615093946456909,
+              "element_name": "akış sensörü",
+              "excel_row": 8043,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.029083245521601686,
+              "lexical_score": 5.148667335510254,
+              "patent_title": "Soğutma Havası Ölçüm Sistemi",
+              "suitability_band": null
+            },
+            {
+              "definition_id": 446,
+              "definition_text": "",
+              "dense_similarity": 0.6599791049957275,
+              "element_name": "algılayıcı",
+              "excel_row": 409,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.027583600982429624,
+              "lexical_score": 4.921890735626221,
+              "patent_title": "hava aracı",
+              "suitability_band": null
+            }
+          ]
+        },
+        "B": {
+          "corpus_fingerprint": "3c90bc90e6aa222c05ae7876f6163045c64894e2d8258c6e8af39a1b0293fbda",
+          "element_id": "el-g_vde-10",
+          "elements_retrieved": 4,
+          "hit_count": 5,
+          "method": "hybrid_bm25_bge_m3_rrf",
+          "top_3": [
+            {
+              "definition_id": 8068,
+              "definition_text": "",
+              "dense_similarity": null,
+              "element_name": "akış sensörü",
+              "excel_row": 8032,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.016129032258064516,
+              "lexical_score": 9.50023078918457,
+              "patent_title": "Soğutma Havası Ölçüm Sistemi",
+              "suitability_band": null
+            },
+            {
+              "definition_id": 5201,
+              "definition_text": "",
+              "dense_similarity": 0.7297403538536603,
+              "element_name": "gövde",
+              "excel_row": 5164,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.01639344262295082,
+              "lexical_score": null,
+              "patent_title": "kapak hareket mekanizması",
+              "suitability_band": null
+            },
+            {
+              "definition_id": 873,
+              "definition_text": "",
+              "dense_similarity": null,
+              "element_name": "plaka",
+              "excel_row": 836,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.015873015873015872,
+              "lexical_score": 7.967957019805908,
+              "patent_title": "levha şekillendirme sistemi",
+              "suitability_band": null
+            }
+          ]
+        },
+        "C": {
+          "corpus_fingerprint": "6a46ef5f83bb11398f2ad0c6ec07826cafe838f2ac65f7211ce9b660aa9672ed",
+          "element_id": "el-g_vde-10",
+          "elements_retrieved": 4,
+          "hit_count": 5,
+          "method": "hybrid_bm25_bge_m3_rrf",
+          "top_3": [
+            {
+              "definition_id": 8068,
+              "definition_text": "",
+              "dense_similarity": null,
+              "element_name": "akış sensörü",
+              "excel_row": 8032,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.01639344262295082,
+              "lexical_score": 9.741399765014648,
+              "patent_title": "Soğutma Havası Ölçüm Sistemi",
+              "suitability_band": null
+            },
+            {
+              "definition_id": 8065,
+              "definition_text": "",
+              "dense_similarity": null,
+              "element_name": "akış sensörü",
+              "excel_row": 8029,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.016129032258064516,
+              "lexical_score": 9.475263595581055,
+              "patent_title": "Soğutma Havası Ölçüm Sistemi",
+              "suitability_band": null
+            },
+            {
+              "definition_id": 255,
+              "definition_text": "",
+              "dense_similarity": 0.7670671482642218,
+              "element_name": "gövde",
+              "excel_row": 218,
+              "excel_sheet": "Sheet1",
+              "fused_score": 0.01639344262295082,
+              "lexical_score": null,
+              "patent_title": "kompozit parça üretim sistemi",
+              "suitability_band": null
+            }
+          ]
+        }
+      },
+      "name": "Kurumsal A/B/C retrieval",
+      "stage_number": 8,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "requires_real_expert_confirmation": true,
+        "terminology_count": 4
+      },
+      "name": "Unsur tanımı önerileri",
+      "stage_number": 9,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "comparison_rows": 4,
+        "distinguishing_candidates": 2,
+        "reference_doc_label": "EP-SYNTH-001 (Sentetik Referans)"
+      },
+      "latency_ms": 24.9,
+      "name": "Önceki teknik karşılaştırması",
+      "stage_number": 10,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "alternative_count": 3,
+        "alternative_names": [
+          "Geniş Sistem Koruması (Çekirdek Bağımsız + Bağımlılar)",
+          "Dengeli / Ayırt Edici Koruma",
+          "Dar Aparat Koruması (Yöntem Adımı Yok)"
+        ]
+      },
+      "name": "Koruma stratejisi alternatifleri",
+      "stage_number": 11,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "claim_count": 2,
+        "claim_status": "draft",
+        "claim_texts": [
+          "1. Aktif Termal Basınç Dengeleme Düzeneği (Pilot) (system), aşağıdakileri içermesi ile karakterize edilir: Gövde (- **Gövde (10):** Alüminyum alaşımdan üretilmiş olup, giriş portu ve çıkış portu arasında ana akış kanalını barındırır.); Sensörü (1. Sıcaklık sensörü (20) akışkanın anlık sıcaklığını ölçer ve kontrol ünitesine (50) iletir.); Ünitesine (1. Sıcaklık sensörü (20) akışkanın anlık sıcaklığını ölçer ve kontrol ünitesine (50) iletir.); etkileşir Sensörü.",
+          "2. İstem 1'e göre system olup, Mekanizması (Alternatif bir uygulamada tahrik mekanizması (60) elektromanyetik bobin yerine piezoelektrik eyleyici olarak gerçekleşti) içermesi ile karakterize edilir."
+        ]
+      },
+      "latency_ms": 39.34,
+      "name": "İstem üretimi",
+      "stage_number": 12,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "section_count": 12,
+        "section_keys": [
+          "title",
+          "technical_field",
+          "background",
+          "technical_problem_and_objective",
+          "summary_of_invention",
+          "brief_description_of_drawings",
+          "reference_numerals",
+          "detailed_description",
+          "operating_principle",
+          "embodiments_and_alternatives",
+          "claims",
+          "abstract"
+        ],
+        "status": "in_review"
+      },
+      "latency_ms": 41.9,
+      "name": "Tarifname üretimi",
+      "stage_number": 13,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "claim_issues": [],
+        "claim_validation_passed": true,
+        "specification_issues": [],
+        "specification_validation_passed": true
+      },
+      "name": "Tutarlılık doğrulaması",
+      "stage_number": 14,
+      "status": "PASS"
+    },
+    {
+      "details": {
+        "awaiting_expert_final_approval": true,
+        "contains_draft_watermark": true,
+        "docx_bytes": 2290,
+        "draft_docx_path": "docs\\experiments\\pilot_human_review_draft.docx",
+        "final_unapproved_export_blocked": true
+      },
+      "name": "İnsan incelemesine sunulabilen draft DOCX",
+      "stage_number": 15,
+      "status": "PASS"
+    }
+  ],
+  "retrieval_matrix": [
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_bm25_A",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 3.333,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 4.376,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_dense_A",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 85.159,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 92.263,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_hybrid_A",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 85.121,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 87.866,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_bm25_B",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 3.569,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 4.698,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_dense_B",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 80.567,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 82.843,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_hybrid_B",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 121.321,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 197.924,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_bm25_C",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 5.201,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 5.999,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_dense_C",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 98.859,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 109.838,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    },
+    {
+      "evaluation_mode": "operational_measured",
+      "experiment_group": "retrieval_hybrid_C",
+      "metrics": {
+        "coverage": 1.0,
+        "k": 10,
+        "mean_latency_ms": 90.408,
+        "mrr": null,
+        "ndcg_at_k": null,
+        "p95_latency_ms": 102.928,
+        "precision_at_k": null,
+        "query_count": 3,
+        "recall_at_k": null
+      },
+      "notes": "Operational latency/coverage measured; expert gold labels required for Recall/MRR."
+    }
+  ]
+}

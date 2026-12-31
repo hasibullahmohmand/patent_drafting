@@ -41,6 +41,18 @@ class EmbeddingCache(Protocol):
     def put(self, key: EmbeddingCacheKey, vector: Vector) -> None: ...
 
 
+class BatchEmbeddingCache(EmbeddingCache, Protocol):
+    def get_many(
+        self,
+        keys: tuple[EmbeddingCacheKey, ...],
+    ) -> dict[EmbeddingCacheKey, Vector]: ...
+
+    def put_many(
+        self,
+        entries: tuple[tuple[EmbeddingCacheKey, Vector], ...],
+    ) -> None: ...
+
+
 class InMemoryEmbeddingCache:
     """Process-local bounded LRU cache."""
 

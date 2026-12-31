@@ -1,0 +1,126 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	source_registration(source_registration)
+	document_parsing(document_parsing)
+	invention_analysis(invention_analysis)
+	visual_analysis(visual_analysis)
+	technical_extraction(technical_extraction)
+	reconciliation(reconciliation)
+	missing_information(missing_information)
+	expert_technical_review(expert_technical_review)
+	corporate_retrieval(corporate_retrieval)
+	element_suggestion(element_suggestion)
+	element_definition(element_definition)
+	terminology_review(terminology_review)
+	prior_art_analysis(prior_art_analysis)
+	protection_strategy(protection_strategy)
+	protection_strategy_review(protection_strategy_review)
+	claim_generation(claim_generation)
+	claim_assembly(claim_assembly)
+	claim_paraphrase(claim_paraphrase)
+	deterministic_claim_validation(deterministic_claim_validation)
+	claim_critic(claim_critic)
+	specification_generation(specification_generation)
+	specification_paraphrase(specification_paraphrase)
+	specification_validation(specification_validation)
+	final_consistency_review(final_consistency_review)
+	final_expert_review(final_expert_review)
+	completed(completed)
+	__end__([<p>__end__</p>]):::last
+	__start__ -.-> claim_assembly;
+	__start__ -.-> claim_critic;
+	__start__ -.-> claim_generation;
+	__start__ -.-> claim_paraphrase;
+	__start__ -.-> completed;
+	__start__ -.-> corporate_retrieval;
+	__start__ -.-> deterministic_claim_validation;
+	__start__ -.-> document_parsing;
+	__start__ -.-> element_definition;
+	__start__ -.-> element_suggestion;
+	__start__ -.-> expert_technical_review;
+	__start__ -.-> final_consistency_review;
+	__start__ -.-> final_expert_review;
+	__start__ -.-> invention_analysis;
+	__start__ -.-> missing_information;
+	__start__ -.-> prior_art_analysis;
+	__start__ -.-> protection_strategy;
+	__start__ -.-> protection_strategy_review;
+	__start__ -.-> reconciliation;
+	__start__ -.-> source_registration;
+	__start__ -.-> specification_generation;
+	__start__ -.-> specification_paraphrase;
+	__start__ -.-> specification_validation;
+	__start__ -.-> technical_extraction;
+	__start__ -.-> terminology_review;
+	__start__ -.-> visual_analysis;
+	claim_assembly -.-> __end__;
+	claim_assembly -.-> claim_paraphrase;
+	claim_assembly -.-> deterministic_claim_validation;
+	claim_critic -.-> __end__;
+	claim_critic -.-> claim_assembly;
+	claim_critic -.-> claim_generation;
+	claim_critic -.-> expert_technical_review;
+	claim_critic -.-> specification_generation;
+	claim_generation -.-> __end__;
+	claim_generation -.-> claim_assembly;
+	claim_paraphrase -.-> __end__;
+	claim_paraphrase -.-> deterministic_claim_validation;
+	corporate_retrieval -.-> __end__;
+	corporate_retrieval -.-> element_suggestion;
+	deterministic_claim_validation -.-> __end__;
+	deterministic_claim_validation -.-> claim_assembly;
+	deterministic_claim_validation -.-> claim_critic;
+	deterministic_claim_validation -.-> claim_generation;
+	deterministic_claim_validation -.-> corporate_retrieval;
+	deterministic_claim_validation -.-> expert_technical_review;
+	deterministic_claim_validation -.-> protection_strategy_review;
+	document_parsing -.-> __end__;
+	document_parsing -.-> invention_analysis;
+	element_definition -.-> __end__;
+	element_definition -.-> terminology_review;
+	element_suggestion -.-> __end__;
+	element_suggestion -.-> element_definition;
+	expert_technical_review -.-> __end__;
+	expert_technical_review -.-> corporate_retrieval;
+	final_consistency_review -.-> __end__;
+	final_consistency_review -.-> final_expert_review;
+	final_consistency_review -.-> specification_generation;
+	final_expert_review -.-> __end__;
+	final_expert_review -.-> completed;
+	invention_analysis -.-> __end__;
+	invention_analysis -.-> visual_analysis;
+	missing_information -.-> __end__;
+	missing_information -.-> expert_technical_review;
+	prior_art_analysis -.-> __end__;
+	prior_art_analysis -.-> protection_strategy;
+	protection_strategy -.-> __end__;
+	protection_strategy -.-> protection_strategy_review;
+	protection_strategy_review -.-> __end__;
+	protection_strategy_review -.-> claim_generation;
+	reconciliation -.-> __end__;
+	reconciliation -.-> missing_information;
+	source_registration -.-> __end__;
+	source_registration -.-> document_parsing;
+	specification_generation -.-> __end__;
+	specification_generation -.-> specification_paraphrase;
+	specification_generation -.-> specification_validation;
+	specification_paraphrase -.-> __end__;
+	specification_paraphrase -.-> specification_validation;
+	specification_validation -.-> __end__;
+	specification_validation -.-> final_consistency_review;
+	specification_validation -.-> specification_generation;
+	technical_extraction -.-> __end__;
+	technical_extraction -.-> reconciliation;
+	terminology_review -.-> __end__;
+	terminology_review -.-> prior_art_analysis;
+	visual_analysis -.-> __end__;
+	visual_analysis -.-> technical_extraction;
+	completed --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc

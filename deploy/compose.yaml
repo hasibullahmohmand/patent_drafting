@@ -1,9 +1,8 @@
-
 name: patent-drafting
 
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-patent_drafting}"
       POSTGRES_USER: "${POSTGRES_USER:-patent_app}"
@@ -20,5 +19,78 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    profiles: ["app"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: "${POSTGRES_DB:-patent_drafting}"
+      POSTGRES_USER: "${POSTGRES_USER:-patent_app}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD gerekli}"
+      PATENT_AUTH_MODE: "${PATENT_AUTH_MODE:-dev_single_user}"
+      PATENT_STORAGE_ROOT: "/app/storage/projects"
+      PATENT_BGE_ARTIFACT_PATH: "/app/storage/models/bge-m3/5617a9f61b028005a4858fdac845db406aefb181/runtime"
+      PATENT_QWEN3_ARTIFACT_PATH: "/app/storage/models/qwen3-embedding-0.6b/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3/runtime"
+      PATENT_EMBEDDING_MODEL: "${PATENT_EMBEDDING_MODEL:-qwen3-embedding-0.6b}"
+      PATENT_EMBEDDING_CONFIG_FINGERPRINT: "${PATENT_EMBEDDING_CONFIG_FINGERPRINT:-}"
+      PATENT_EMBEDDING_ARTIFACT_FINGERPRINT: "${PATENT_EMBEDDING_ARTIFACT_FINGERPRINT:-}"
+      # This image has no GPU runtime, so it searches lexically unless told otherwise.
+      PATENT_RETRIEVAL_MODE: "${PATENT_CONTAINER_RETRIEVAL_MODE:-bm25}"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - patent_project_storage:/app/storage/projects
+      - ../storage/models:/app/storage/models:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    profiles: ["app"]
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["uv", "run", "--all-packages", "python", "-m", "patent_api.worker_cli"]
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: "${POSTGRES_DB:-patent_drafting}"
+      POSTGRES_USER: "${POSTGRES_USER:-patent_app}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD gerekli}"
+      PATENT_STORAGE_ROOT: "/app/storage/projects"
+      PATENT_BGE_ARTIFACT_PATH: "/app/storage/models/bge-m3/5617a9f61b028005a4858fdac845db406aefb181/runtime"
+      PATENT_QWEN3_ARTIFACT_PATH: "/app/storage/models/qwen3-embedding-0.6b/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3/runtime"
+      PATENT_EMBEDDING_MODEL: "${PATENT_EMBEDDING_MODEL:-qwen3-embedding-0.6b}"
+      PATENT_EMBEDDING_CONFIG_FINGERPRINT: "${PATENT_EMBEDDING_CONFIG_FINGERPRINT:-}"
+      PATENT_EMBEDDING_ARTIFACT_FINGERPRINT: "${PATENT_EMBEDDING_ARTIFACT_FINGERPRINT:-}"
+      # This image has no GPU runtime, so it searches lexically unless told otherwise.
+      PATENT_RETRIEVAL_MODE: "${PATENT_CONTAINER_RETRIEVAL_MODE:-bm25}"
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+    volumes:
+      - patent_project_storage:/app/storage/projects
+      - ../storage/models:/app/storage/models:ro
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+    profiles: ["app"]
+    depends_on:
+      - api
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: "http://127.0.0.1:8000"
+    ports:
+      - "127.0.0.1:3000:3000"
+
 volumes:
   patent_pgdata:
+  patent_project_storage:

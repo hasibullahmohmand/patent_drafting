@@ -1,0 +1,78 @@
+name: CI Quality & Verification
+
+on:
+  push:
+    branches: [main, nalan]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-lint-and-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync workspace dependencies (CPU / no GPU required)
+        run: uv sync --all-packages --group dev
+      - name: Ruff lint check
+        run: uv run --all-packages python -m ruff check .
+      - name: Verify sensitive files are excluded from git
+        run: |
+          if git ls-files | grep -E '(^\.env$|\.xlsx$|\.safetensors$|\.dump$)'; then
+            echo "Sensitive or binary data file tracked in git!"
+            exit 1
+          fi
+      - name: Run unit test suite (Postgres & GPU tests opt-in)
+        run: uv run --all-packages python -m pytest -q --tb=short
+
+  postgres-integration-tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: patent_user
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: patent_drafting
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync workspace dependencies
+        run: uv sync --all-packages --group dev
+      - name: Create CI .env
+        run: |
+          cat <<EOF > .env
+          POSTGRES_HOST=127.0.0.1
+          POSTGRES_PORT=5432
+          POSTGRES_DB=patent_drafting
+          POSTGRES_USER=patent_user
+          POSTGRES_PASSWORD=ci_test_password
+          EOF
+      - name: Run PostgreSQL integration & migration tests
+        env:
+          RUN_POSTGRES_TESTS: "1"
+        run: uv run --all-packages python -m pytest tests/integration -q --tb=short
+
+  frontend-typecheck:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install frontend dependencies
+        run: npm install
+      - name: TypeScript type check
+        run: npm run typecheck
+      - name: Production build
+        run: npm run build

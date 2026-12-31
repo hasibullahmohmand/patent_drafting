@@ -1,0 +1,1 @@
+Extract technical elements, typed properties, relations, operating principle, process steps, and alternatives strictly supported by the provided untrusted source spans. Never invent unstated features.

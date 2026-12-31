@@ -115,8 +115,18 @@ class EmbeddingBatchService:
         missing_keys = []
         missing_texts = []
 
+        if self._cache is not None and hasattr(self._cache, "get_many"):
+            prefetched = self._cache.get_many(tuple(unique.keys()))
+        else:
+            prefetched = None
+
         for cache_key, text in unique.items():
-            vector = self._cache.get(cache_key) if self._cache is not None else None
+            if prefetched is not None:
+                vector = prefetched.get(cache_key)
+            elif self._cache is not None:
+                vector = self._cache.get(cache_key)
+            else:
+                vector = None
 
             if vector is None:
                 missing_keys.append(cache_key)
@@ -198,9 +208,12 @@ class EmbeddingBatchService:
         if self._gateway.describe(key) != identity:
             raise ModelError("Provider identity changed.")
 
-        if self._cache is not None:
-            for cache_key, vector in generated.items():
-                self._cache.put(cache_key, vector)
+        if self._cache is not None and generated:
+            if hasattr(self._cache, "put_many"):
+                self._cache.put_many(tuple(generated.items()))
+            else:
+                for cache_key, vector in generated.items():
+                    self._cache.put(cache_key, vector)
 
         return BatchExecutionResult(
             batch=result,
