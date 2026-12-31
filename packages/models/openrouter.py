@@ -118,6 +118,31 @@ def fetch_key_status(*, env_file: Path = DEFAULT_ENV_FILE, timeout: float = 30.0
     return {k: body[k] for k in KEY_STATUS_FIELDS if k in body}
 
 
+def _auth_get(url: str, env_file: Path, timeout: float, getter=None) -> dict:
+    api_key = get_secret(API_KEY_NAME, env_file)
+    if not api_key:
+        raise ExternalCallBlocked(f"{API_KEY_NAME} not found in {env_file.name} or the environment")
+    return (getter or _urllib_get)(url, {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}, timeout)
+
+
+def fetch_endpoints(model_id: str, *, env_file: Path = DEFAULT_ENV_FILE, timeout: float = 30.0, getter=None) -> list[dict]:
+    """Provider endpoints serving one exact model ID (status, uptime, limits, parameters, pricing)."""
+    validate_model_id(model_id)
+    data = _auth_get(f"https://openrouter.ai/api/v1/models/{model_id}/endpoints", env_file, timeout, getter)
+    keep = ("name", "provider_name", "model_id", "status", "uptime_last_5m", "uptime_last_30m", "uptime_last_1d", "latency_last_30m",
+            "throughput_last_30m", "context_length", "max_completion_tokens", "max_prompt_tokens", "quantization", "pricing",
+            "supported_parameters", "tag")
+    return [{k: e.get(k) for k in keep} for e in (data.get("data") or {}).get("endpoints", [])]
+
+
+def fetch_credit_status(*, env_file: Path = DEFAULT_ENV_FILE, timeout: float = 30.0, getter=None) -> dict:
+    """Only what decides free-model limits: whether at least 10 credits were ever purchased, and the balance."""
+    d = _auth_get("https://openrouter.ai/api/v1/credits", env_file, timeout, getter).get("data", {})
+    total, used = float(d.get("total_credits") or 0), float(d.get("total_usage") or 0)
+    return {"purchased_at_least_10_credits": total >= 10, "remaining_credits_usd": round(total - used, 4),
+            "documented_free_limits": "20 requests/min; 1000 free-model requests/day if >=10 credits purchased, else 50/day (OpenRouter docs)"}
+
+
 _ROLES = {"system": "system", "human": "user", "ai": "assistant"}
 
 

@@ -106,6 +106,7 @@ def make_nodes(cfg: DraftingConfig, deps: DraftingDeps) -> dict:
         return {
             "data_classification": case.data_classification.value, "family_key": case.family_key, "invention_title": case.invention_title,
             "held_out_texts": sorted(case.held_out_texts),
+            "leakage_policy": dict(case.leakage),
             "input_document": {"document_id": doc.get("document_id"), "role": doc.get("role"), "text": text, "images": images,
                                "text_truncated": len(doc["text"]) > cfg.max_input_chars},
             "intake": {"status": "blocked" if blocked else "ok", "required_role": role, "rejected": rejected,
@@ -190,8 +191,11 @@ def make_nodes(cfg: DraftingConfig, deps: DraftingDeps) -> dict:
                                    invention_title=state.get("invention_title"), technical_explanation=explanation,
                                    related_elements=tuple(n for n in names if n != a["name"]))
             query_text = build_query_text(query, cfg.query_variant)
+            policy = state.get("leakage_policy") or {}
             retriever = CaseBoundRetriever(index=deps.kb_index, method=cfg.retrieval_method, k=cfg.retrieval_k, family_key=state.get("family_key"),
-                                           held_out_texts=held, element_name=a["name"])
+                                           held_out_texts=held, element_name=a["name"],
+                                           excluded_families=frozenset(policy.get("held_out_families") or ()),
+                                           excluded_definition_ids=frozenset(policy.get("near_duplicate_ids") or ()))
             docs = retriever.invoke(query_text, config={"metadata": {"agent": "contextual_rag", "approved_element_id": a["approved_element_id"]},
                                                         "run_name": "contextual_rag.retriever", "callbacks": (config or {}).get("callbacks")})
             candidates = [{"definition_id": d.metadata["definition_id"], "element_name": d.metadata["element_name"], "text": d.page_content,

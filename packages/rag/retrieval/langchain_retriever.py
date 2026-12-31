@@ -83,10 +83,14 @@ class CaseBoundRetriever(BaseRetriever):
     family_key: str | None = None
     held_out_texts: frozenset = frozenset()
     element_name: str = ""
+    excluded_families: frozenset = frozenset()  # held-out (test) families of the split
+    excluded_definition_ids: frozenset = frozenset()  # identified near-duplicates of protected texts
 
     def _allowed(self, i: int) -> bool:
         entry = self.index.corpus[i]
         if self.family_key is not None and entry.family_key == self.family_key:
+            return False
+        if entry.family_key in self.excluded_families or entry.definition_id in self.excluded_definition_ids:
             return False
         return entry.definition_text_normalized not in self.held_out_texts
 
@@ -95,8 +99,10 @@ class CaseBoundRetriever(BaseRetriever):
         docs = []
         for rank, (i, score) in enumerate(hits, start=1):
             entry = self.index.corpus[i]
-            if self.family_key is not None and entry.family_key == self.family_key:
-                raise LeakageViolation(f"definition {entry.definition_id} belongs to the query's own family")
+            if (self.family_key is not None and entry.family_key == self.family_key) or entry.family_key in self.excluded_families:
+                raise LeakageViolation(f"definition {entry.definition_id} belongs to an excluded family")
+            if entry.definition_id in self.excluded_definition_ids:
+                raise LeakageViolation(f"definition {entry.definition_id} is an identified near-duplicate")
             flags = specificity_flags(entry.definition_text)
             docs.append(Document(
                 page_content=entry.definition_text,

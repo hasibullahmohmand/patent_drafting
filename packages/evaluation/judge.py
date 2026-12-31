@@ -52,6 +52,14 @@ RUBRICS = {
         Criterion("supported_by_evidence", "Is every statement supported by the current-invention evidence?"),
         Criterion("no_external_content", "Is the description free of prior-art or historical-patent content?"),
     )),
+    "invention_analysis.v1": Rubric("invention_analysis.v1", "invention_analysis", (
+        Criterion("elements_supported", "Are all physical and functional elements actually described as part of the current invention in the MATERIAL?"),
+        Criterion("prior_art_excluded", "Are components from the prior-art section and mere advantages kept out of the element lists?"),
+        Criterion("features_correct", "Are the technical features and relationships correct and supported by the MATERIAL?"),
+        Criterion("terminology_appropriate", "Are the suggested patent terms precise, generic and semantically equivalent to the original names?"),
+        Criterion("definitions_faithful", "Are the alternative definitions technically correct and free of details not in the MATERIAL?"),
+        Criterion("recommendation_justified", "Is each recommended definition a sensible choice with a valid justification?"),
+    )),
     "retrieval_relevance.v1": Rubric("retrieval_relevance.v1", "contextual_rag", (
         Criterion("reusability", "Can the historical definition be reused for the queried element?",
                   "0 = irrelevant, 1 = partially reusable, 2 = directly reusable"),

@@ -18,7 +18,14 @@ class HostedTracingEnabled(RuntimeError):
 
 
 def ensure_no_hosted_tracing(environ: dict | None = None) -> None:
-    env = os.environ if environ is None else environ
+    """Check the process environment and, when ``environ`` is not given, the local ``.env`` file too
+    (a tool that loads ``.env`` later must not be able to switch hosted tracing on)."""
+    if environ is None:
+        from models.env import read_env_file
+
+        env = {**read_env_file(), **os.environ}
+    else:
+        env = environ
     enabled = [k for k in TRACING_FLAGS if str(env.get(k, "")).strip().lower() in ("1", "true", "yes", "on")]
     keys = [k for k in CREDENTIALS if env.get(k)]
     if enabled or keys:

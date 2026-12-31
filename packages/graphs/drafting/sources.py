@@ -29,6 +29,7 @@ class CaseInput:
     held_out_texts: frozenset = frozenset()
     image_root: Path | None = None
     metadata: dict = field(default_factory=dict)
+    leakage: dict = field(default_factory=dict)  # LeakagePolicy.to_state(): held-out families, near-duplicate IDs, audit
 
 
 class CaseSource(Protocol):

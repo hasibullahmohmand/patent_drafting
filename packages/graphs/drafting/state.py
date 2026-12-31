@@ -22,6 +22,7 @@ class DraftingState(TypedDict, total=False):
     family_key: str | None
     invention_title: str | None
     held_out_texts: list[str]
+    leakage_policy: dict
     input_document: dict
     intake: dict
     # suggest_elements
