@@ -8,6 +8,7 @@ from apps.developer_workbench.state.session_state import WorkbenchSession
 
 GLOBAL_NAV_ITEMS: tuple[tuple[str, str], ...] = (
     ("home", "Home"),
+    ("automated_tanim", "⚡ Automated Tanım"),
     ("reports", "Project Reports"),
     ("architecture", "Architecture Explorer"),
     ("benchmark_lab", "Benchmark Lab"),

@@ -22,6 +22,7 @@ from apps.developer_workbench.components.layout import apply_workbench_theme, re
 from apps.developer_workbench.components.leakage_panel import render_leakage_panel
 from apps.developer_workbench.components.workflow_nav import render_workflow_sidebar
 from apps.developer_workbench.pages.architecture_explorer_view import render_architecture_explorer_page
+from apps.developer_workbench.pages.automated_tanim_view import render_automated_tanim_page
 from apps.developer_workbench.pages.benchmark_lab_view import render_benchmark_lab_page
 from apps.developer_workbench.pages.database_explorer_view import render_db_explorer_page
 from apps.developer_workbench.pages.element_retrieval_view import render_element_retrieval_page
@@ -100,6 +101,16 @@ def main() -> None:
         render_db_explorer_page()
     elif view == "system_status":
         render_system_status_page()
+    elif view == "automated_tanim":
+        flush_pending_agent_toasts()
+        if session.show_inspector:
+            main_col, insp_col = st.columns([3.0, 1.0], gap="small")
+            with main_col:
+                render_automated_tanim_page(session)
+            with insp_col:
+                render_inspector_panel(session)
+        else:
+            render_automated_tanim_page(session)
     elif view == "workflow":
         if session.show_inspector:
             main_col, insp_col = st.columns([3.0, 1.0], gap="small")

@@ -130,6 +130,13 @@ All developer workbench cache files, uploads, saved sessions, incremental per-Un
 
 ---
 
+## Automated Tanım Generation (Phase 4.5) & Semantic Unsur Evaluation (GT-A / GT-B)
+
+- **⚡ Automated Tanım Generation** (top navigation & sidebar): Orchestrates shared Patent-Level Retrieval once and runs independent per-target Element-Level Retrieval, historical Tanım selection policy, and Phase 4.3 two-branch Tanım Generation (`Branch A` historical-only, `Branch B` multimodal case-specific, `Branch C` synthesis) with checkpoint/resume and explicit HITL approval. See [`docs/phase_4/phase_4_5_automated_tanim_workflow.md`](phase_4/phase_4_5_automated_tanim_workflow.md).
+- **Semantic Unsur Evaluation (Stage 3 & Benchmark Lab → Unsur Evaluation Lab)**: Immutable extraction attempt history, GT-A (consolidated Excel) vs GT-B (prepared Tarifname) separation, global 1-to-1 Hungarian alignment, 10-class taxonomy, provisional vs human-confirmed metric separation, Attempt A vs B comparison, and CSV/JSON exports. See [`docs/phase_2/semantic_evaluation_upgrade.md`](phase_2/semantic_evaluation_upgrade.md).
+
+---
+
 ## Verification & Tests
 
 Run the full unit test suite (including workbench tests + existing 131-test regression baseline):
@@ -142,4 +149,4 @@ $env:PYTHONPATH='.'
 .venv\Scripts\python.exe -m unittest discover -s tests/unit/graphs -p "test_*.py"
 ```
 
-Verified result: **209 / 209 unit tests passing** (`68` workbench incl. Phase 4.3 tests + `69` evaluation + `58` rag + `14` graphs).
+Verified result: **248 / 248 unit tests passing** (`80` workbench incl. Phase 4.3 & Phase 4.5 + `96` evaluation incl. Semantic Unsur Evaluation + `58` rag + `14` graphs).

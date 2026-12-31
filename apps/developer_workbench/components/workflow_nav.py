@@ -25,6 +25,17 @@ def render_workflow_sidebar(session: WorkbenchSession) -> None:
         else:
             st.caption("No active session loaded yet.")
 
+        auto_btn_type = "primary" if session.active_view == "automated_tanim" else "secondary"
+        if st.button(
+            "⚡ Automated Tanım Generation",
+            key="sidebar_auto_tanim_btn",
+            type=auto_btn_type,
+            width="stretch",
+        ):
+            session.active_view = "automated_tanim"
+            st.rerun()
+        st.caption("Manual step-by-step stages:")
+
         statuses = session.stage_statuses()
         for display_num, stage in enumerate(WORKFLOW_STAGES, start=1):
             sid = int(stage["id"])

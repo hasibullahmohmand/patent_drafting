@@ -373,6 +373,33 @@ def load_tanim_reviews_and_approvals(
         return {}, {}
 
 
+def save_automated_workflow_checkpoint(
+    session_id: str,
+    checkpoint: Mapping[str, Any],
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> Path:
+    """Persist compact Phase 4.5 automated workflow checkpoint atomically per session."""
+    path = Path(state_dir) / _safe_filename(session_id) / "automated_tanim_workflow.json"
+    return _write_json_atomic(path, dict(checkpoint))
+
+
+def load_automated_workflow_checkpoint(
+    session_id: str,
+    *,
+    state_dir: Path | str = DEFAULT_STATE_STORE_DIR,
+) -> dict[str, Any] | None:
+    """Load persisted Phase 4.5 automated workflow checkpoint if present and valid."""
+    path = Path(state_dir) / _safe_filename(session_id) / "automated_tanim_workflow.json"
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else None
+    except Exception:
+        return None
+
+
 def save_session(
     session: WorkbenchSession,
     *,

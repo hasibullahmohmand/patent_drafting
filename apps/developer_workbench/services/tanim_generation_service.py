@@ -814,7 +814,7 @@ def load_read_only_expert_tanim_for_comparison(
     norm_target = normalize_turkish(target_element_name) if target_element_name else None
 
     try:
-        sheet = read_xlsx_sheet(path, sheet_index=1)
+        sheet = read_xlsx_sheet(path, sheet_index=0)
     except Exception:
         return []
 
