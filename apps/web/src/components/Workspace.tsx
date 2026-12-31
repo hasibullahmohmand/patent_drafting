@@ -9,6 +9,7 @@ import { STAGES, STATUS_LABEL, stageStatus } from "@/lib/stages";
 import { Inspector } from "./Inspector";
 import * as V from "./StageViews";
 import { Badge, ErrorBox } from "./ui";
+import { UploadPanel } from "./UploadPanel";
 
 export function Workspace() {
   const router = useRouter();
@@ -105,7 +106,7 @@ export function Workspace() {
 
   const center = () => {
     switch (stage.id) {
-      case "upload": return <V.UploadStage view={view} onStart={start} busy={busy} health={health} />;
+      case "upload": return view ? <V.UploadStage view={view} onStart={start} busy={busy} health={health} /> : <UploadPanel onStart={start} busy={busy} health={health} />;
       case "processing": return <V.ProcessingStage view={view} />;
       case "analysis": return <V.AnalysisStage view={view} />;
       case "extraction": return <V.ExtractionStage view={view} />;

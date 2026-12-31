@@ -3,6 +3,7 @@
 // Missing artifacts are shown as "not run" / "not in saved run"; nothing is filled in.
 import React, { useEffect, useState } from "react";
 import { API_BASE, apiGet, apiUpload, enc } from "@/lib/api";
+import { VisualInspector } from "./VisualInspector";
 import { Badge, ErrorBox, fmt, Highlight, Kpi, Status, Table, WordDiff } from "./ui";
 import { DefinitionSelectionForm, ElementApprovalForm, GroundingResolutionForm } from "./ReviewForms";
 
@@ -234,8 +235,9 @@ export function ExtractionStage({ view }: { view: any }) {
         <div>
           <div className="row"><Badge>{vis.status}</Badge> <code>{vis.model_id}</code> <span className="muted">{vis.figures} figure(s); regions are highlighted only when local OCR confirms the model's box.</span></div>
           {(vis.errors ?? []).map((e: any, i: number) => <div key={i} className="banner bad">{e.figure_id}: {e.error}</div>)}
-          <div className="figs">{(vis.figure_list ?? []).map((f: any) => <div className="fig wide" key={f.figure_id + f.document_id}><FigureOverlay fig={f} detections={vis.detections ?? []} /><b>{f.figure_id}</b> <span className="muted">{f.caption}</span></div>)}</div>
-          <Table rows={vis.detections ?? []} cols={["figure_id", "page", "label", "component", "status", "model_bbox", "validated_bbox"]} />
+          <VisualInspector view={view} />
+          <details className="coll"><summary>Raw detections (model output + OCR validation)</summary><div className="coll-body">
+            <Table rows={vis.detections ?? []} cols={["figure_id", "page", "label", "component", "status", "model_bbox", "validated_bbox"]} /></div></details>
         </div>
       )}
     </div>

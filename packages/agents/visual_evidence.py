@@ -18,6 +18,9 @@ numeral; visual evidence never creates elements by itself.
 from __future__ import annotations
 
 PROMPT_VERSION = "visual_evidence.v1"
+# The boxes this agent asks for are boxes of the printed LABEL TEXT (reference numeral), not of the component. They are
+# reference-label detections; component localization comes only from a grounding backend (agents.visual_grounding).
+BOX_KIND = "reference_label_text"
 REQUIRED_KEYS = ("labels",)
 
 SYSTEM_PROMPT = """You read a patent technical drawing. Output ONLY compact JSON.

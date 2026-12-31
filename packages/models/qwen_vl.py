@@ -98,4 +98,8 @@ class QwenVLGenerator:
             "generate_seconds": round(elapsed, 3),
             "peak_gpu_memory_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2),
             "images": len(pil_images),
+            # resized model input (width, height) of the first image: Qwen2.5-VL grounding boxes are in these pixels
+            # (grid of 14-px patches); used to rescale boxes to the original drawing
+            "input_size": ([int(inputs["image_grid_thw"][0][2]) * 14, int(inputs["image_grid_thw"][0][1]) * 14]
+                           if pil_images and "image_grid_thw" in inputs else None),
         }

@@ -51,6 +51,7 @@ from agents import element_naming as NM
 from agents import grounding_verifier as GV
 from agents import knowledge_research as KR
 from agents import visual_evidence as VE
+from agents import visual_grounding as VG
 from agents import specification as SP
 from agents.json_output import ParseError, parse_json_object
 from evaluation.tracing.guard import ensure_no_hosted_tracing
@@ -114,6 +115,7 @@ class E2EDeps:
     cache: ResponseCache | None = None
     vision_llm: BaseChatModel | None = None  # vision-capable model for technical drawings (synthetic/authorized inputs only)
     oracle: dict = field(default_factory=dict)  # case_id -> [approved element names] (synthetic gold, tests/ablations only)
+    grounding_backend: Any = None  # component localization (agents.visual_grounding.LocalizationBackend); local Qwen-VL or guarded remote
 
 
 class E2EState(TypedDict, total=False):
@@ -252,17 +254,55 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
                            cfg.budgets["element_extraction"], EX.REQUIRED_KEYS)
         return {"extraction": parsed, "extraction_issues": EX.structural_issues(parsed, text), "calls": [call]}
 
+    def _grounding(state, config, elements, figures) -> tuple[list[dict], dict]:
+        """Structured per-element visual evidence: OCR reference-numeral boxes (local) and, only if a grounding backend is
+        configured, model component boxes. Each step is a separately traced span and runs only when it actually runs."""
+        from langchain_core.runnables import RunnableLambda
+
+        cb = {"callbacks": (config or {}).get("callbacks")}
+
+        def ocr_step(figs):
+            out = []
+            for f in figs:
+                lines = (f.get("ocr") or {}).get("lines")
+                src = "upload_time_rapidocr" if lines is not None else "graph_time_rapidocr"
+                if lines is None:
+                    lines = VG.run_local_ocr(f["abs_path"])
+                out.append({**f, "ocr": {"lines": lines, "source": src}})
+            return out
+
+        figs = RunnableLambda(ocr_step).invoke(figures, config={**cb, "run_name": "ocr_reference_detection"})
+        backend = deps.grounding_backend
+        info = {"backend": getattr(backend, "model_id", None), "remote": getattr(backend, "remote", None), "status": "not_run",
+                "reason": "no grounding-capable vision model configured", "coordinate_system": VG.COORDINATE_SYSTEM}
+        boxes = None
+        if backend is not None:
+            def loc_step(figs_):
+                if getattr(backend, "remote", True):
+                    VG.guard_remote(state["data_classification"], getattr(backend, "model_id", "remote"))
+                return {(f.get("image_id") or f.get("figure_id")): backend.localize(f["abs_path"], elements, state["data_classification"]) for f in figs_}
+            try:
+                boxes = RunnableLambda(loc_step).invoke(figs, config={**cb, "run_name": "visual_localization"})
+                info.update(status="done", reason=None)
+            except Exception as exc:  # refusal (confidential) or backend failure: recorded, nothing invented
+                info.update(status="failed", reason=f"{type(exc).__name__}: {exc}"[:300])
+        return VG.build_visual_evidence(elements, figs, boxes, info["backend"] if boxes is not None else None), info
+
     def visual_evidence(state: dict, config: RunnableConfig = None) -> dict:
         """Read technical drawings with the vision model (if configured and the case has figures)."""
         case = deps.case_source.load(state["case_id"])
         figures = [im for d in case.documents for im in d.get("images") or [] if im.get("abs_path")]
         if not figures:
-            return {"visual": {"status": "not_run", "reason": "no figures in the inputs", "detections": [], "by_element": {}}}
+            return {"visual": {"status": "not_run", "reason": "no figures in the inputs", "detections": [], "by_element": {}, "elements_visual": []}}
+        elements = state["extraction"].get("elements") or []
+        elements_visual, grounding = _grounding(state, config, elements, figures)
         if deps.vision_llm is None:
-            return {"visual": {"status": "not_run", "reason": "no vision model configured", "figures": len(figures), "detections": [], "by_element": {}}}
+            return {"visual": {"status": "not_run", "reason": "no vision model configured", "figures": len(figures), "detections": [], "by_element": {},
+                               "elements_visual": elements_visual, "grounding": grounding,
+                               "figure_list": [{k: f.get(k) for k in ("figure_id", "page", "caption", "document_id", "path", "width", "height", "image_id")}
+                                               for f in figures]}}
         import hashlib
 
-        elements = state["extraction"].get("elements") or []
         detections, calls, errors = [], [], []
         for fig in figures:
             sha = hashlib.sha256(open(fig["abs_path"], "rb").read()).hexdigest()
@@ -279,7 +319,9 @@ def make_nodes(cfg: E2EConfig, deps: E2EDeps) -> dict[str, Callable]:
             detections += VE.validate(parsed, fig)
         return {"visual": {"status": "done" if calls else "failed", "model_id": getattr(deps.vision_llm, "model_id", None), "figures": len(figures),
                            "detections": detections, "by_element": VE.link_to_elements(elements, detections), "errors": errors,
-                           "figure_list": [{k: f.get(k) for k in ("figure_id", "page", "caption", "document_id", "path", "width", "height")} for f in figures]},
+                           "elements_visual": elements_visual, "grounding": grounding,
+                           "figure_list": [{k: f.get(k) for k in ("figure_id", "page", "caption", "document_id", "path", "width", "height", "image_id")}
+                                           for f in figures]},
                 "calls": calls}
 
     def contextual_rag(state: dict, config: RunnableConfig = None) -> dict:

@@ -33,7 +33,8 @@ from langgraph.types import Command
 
 from evaluation.tracing import TraceRecorder
 from graphs.drafting.e2e import GRAPH_VERSION, E2EConfig, E2EDeps, build_e2e_graph
-from graphs.drafting.sources import CaseInput, InMemoryCaseSource
+from graphs.drafting.sources import CaseInput, InMemoryCaseSource, held_out_for_family
+from rag.retrieval.corpus import family_key
 from models.base import DataClassification
 from models.cache import ResponseCache
 from models.openrouter import OpenRouterChatModel, fetch_catalog
@@ -139,8 +140,15 @@ class Session:
         case_id = f"upload:{ids[0]}"
         primary_role = next(d["role"] for d in docs if d["role"] in documents.PRIMARY_ROLES)
         images = [im for d in docs for im in d["images"]]
-        case = CaseInput(case_id, DataClassification(classification), None,
-                         [{"document_id": ids[0], "role": primary_role, "text": combined, "images": images}], title)
+        # Leakage exclusion: the reviewer-supplied patent/invention ID becomes the case family; its family's historical
+        # definitions are removed from retrieval (same mechanism as the benchmark cases). Unknown IDs exclude nothing.
+        fam = family_key((source.get("exclude_family") or "").strip() or None)
+        auth = source.get("authorization")
+        if auth and auth.get("declared_classification") in ("public_authorized", "synthetic"):
+            classification = auth["declared_classification"]  # uploader's recorded declaration (see main.create_session)
+        case = CaseInput(case_id, DataClassification(classification), fam,
+                         [{"document_id": ids[0], "role": primary_role, "text": combined, "images": images}], title,
+                         held_out_for_family(env["corpus"], fam))
         return case_id, InMemoryCaseSource({case_id: case}), case
 
     def _restore_status(self, meta: dict):

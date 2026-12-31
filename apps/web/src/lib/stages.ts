@@ -13,7 +13,7 @@ export const STAGES: StageDef[] = [
   { id: "upload", label: "Document Upload", nodes: [], agents: [], judge: [], kind: "input" },
   { id: "processing", label: "Document Processing", nodes: ["invention_analysis"], agents: [], judge: [], kind: "deterministic" },
   { id: "analysis", label: "Invention Analysis", nodes: ["invention_analysis"], agents: [], judge: [], kind: "deterministic" },
-  { id: "extraction", label: "Element Extraction", nodes: ["element_extraction", "visual_evidence"], agents: ["element_extraction", "visual_evidence"],
+  { id: "extraction", label: "Element Extraction", nodes: ["element_extraction", "visual_evidence", "ocr_reference_detection", "visual_localization"], agents: ["element_extraction", "visual_evidence"],
     judge: ["element_extraction", "technical_features"], kind: "agent" },
   { id: "retrieval", label: "Contextual Retrieval", nodes: ["contextual_rag"], agents: [], judge: ["retrieval_relevance"], kind: "retrieval" },
   { id: "approval", label: "Element Approval", nodes: ["element_naming", "element_approval"], agents: ["element_naming"], judge: [], kind: "checkpoint" },
