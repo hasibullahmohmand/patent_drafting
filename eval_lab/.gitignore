@@ -1,0 +1,4 @@
+# Real documents, answer keys, model outputs and caches never go to git.
+data/
+runs/
+cache/

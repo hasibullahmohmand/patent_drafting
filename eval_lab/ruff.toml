@@ -1,0 +1,6 @@
+line-length = 100
+target-version = "py312"
+[lint]
+select = ["E", "F", "I", "UP", "B"]
+[lint.per-file-ignores]
+"aries_eval/prompts.py" = ["E501"]
